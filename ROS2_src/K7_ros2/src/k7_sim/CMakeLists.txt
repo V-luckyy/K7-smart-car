@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.8)
+project(k7_sim)
+
+# 纯数据包：只装 launch / config / worlds，没有可编译目标。
+# 这样实车构建时用 --packages-skip k7_sim 就能完全绕开 Gazebo 依赖：
+#     colcon build --packages-skip k7_sim
+# 若实车流程里跑 rosdep，也要把 Gazebo 包排掉，否则会往车上装：
+#     rosdep install --from-paths src --ignore-src -y \
+#         --skip-keys ros_gz_sim --skip-keys ros_gz_bridge
+find_package(ament_cmake REQUIRED)
+
+install(DIRECTORY launch config worlds
+  DESTINATION share/${PROJECT_NAME}
+)
+
+ament_package()

@@ -2,17 +2,16 @@
 
 和实车的 robot.launch.py 是同一套控制栈，唯一区别是"机器人本体从哪来"：
 
-    实车：serial_bridge  →  /odom + odom→base_link TF
-    仿真：gz DiffDrive   →  /odom + odom→base_link TF   （这里）
+    实车：serial_bridge  →  /odom + odom→base_footprint TF
+    仿真：gz DiffDrive   →  /odom + odom→base_footprint TF   （这里）
 所以本文件起的是 command_guard / controller_node / task_manager，
 **不起 serial_bridge**——两个 odom 源头会打架。
 
-    ros2 launch k7_bringup sim.launch.py
-    ros2 launch k7_bringup sim.launch.py profile:=manual      # 手动 teleop
-    ros2 launch k7_bringup sim.launch.py headless:=true       # 不开 gz 图形界面
-    ros2 launch k7_bringup sim.launch.py test_mode:=none      # 需要感知时（当前相机会不匹配）
+    ros2 launch k7_sim sim.launch.py
+    ros2 launch k7_sim sim.launch.py profile:=manual      # 手动 teleop
+    ros2 launch k7_sim sim.launch.py headless:=true       # 不开 gz 图形界面
 
-节点清单与 robot.launch.py 保持一致，改那边时这里要同步。
+节点清单与 k7_bringup/launch/robot.launch.py 保持一致，改那边时这里要同步。
 """
 
 import hashlib
@@ -103,7 +102,7 @@ def build(context):
 
     nodes.append(Node(package='ros_gz_bridge', executable='parameter_bridge', output='screen',
                       parameters=[{'config_file': os.path.join(
-                          get_package_share_directory('k7_bringup'),
+                          get_package_share_directory('k7_sim'),
                           'config', 'gazebo_bridge.yaml')}]))
 
     if arg('rviz').lower() == 'true':
@@ -143,7 +142,7 @@ def build(context):
 def generate_launch_description():
     default_config = os.path.join(get_package_share_directory('k7_bringup'),
                                   'config', 'robot.yaml')
-    default_world = os.path.join(get_package_share_directory('k7_description'),
+    default_world = os.path.join(get_package_share_directory('k7_sim'),
                                  'worlds', 'k7_empty.sdf')
     arguments = dict(
         profile='trajectory',
