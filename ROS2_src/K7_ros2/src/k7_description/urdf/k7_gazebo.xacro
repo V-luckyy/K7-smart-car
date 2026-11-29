@@ -37,14 +37,14 @@
             <!-- 接收 TwistStamped（command_guard 发的就是 TwistStamped） -->
             <topic>cmd_vel</topic>
             <odom_topic>odom</odom_topic>
-            <tf_topic>tf</tf_topic>
             <odom_publish_frequency>20</odom_publish_frequency>
             <frame_id>odom</frame_id>
-            <!-- 发 odom→base_footprint，不是 odom→base_link：
-                 base_footprint 才是贴地的平面位姿（REP-105），
-                 base_footprint→base_link 由 robot_state_publisher 补 -->
             <child_frame_id>base_footprint</child_frame_id>
             <max_linear_acceleration>1.0</max_linear_acceleration>
+            <!-- 刻意不设 <tf_topic>：gz 这里发的是 Pose_V，经 ros_gz_bridge
+                 转成 TFMessage 后 parent frame 会丢，tf2 里查不到 odom。
+                 odom→base_footprint 的 TF 由 k7_sim 的 odom_tf_broadcaster
+                 订阅 /odom 自己广播，frame 取自消息本身。 -->
         </plugin>
     </gazebo>
 

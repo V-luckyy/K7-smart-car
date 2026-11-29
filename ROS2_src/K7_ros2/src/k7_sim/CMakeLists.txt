@@ -13,4 +13,10 @@ install(DIRECTORY launch config worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
+# 从 /odom 广播 odom → base_footprint 的小节点。
+# 装到 lib/${PROJECT_NAME} 下，用 ros2 run k7_sim odom_tf_broadcaster 启动。
+install(PROGRAMS scripts/odom_tf_broadcaster.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_package()

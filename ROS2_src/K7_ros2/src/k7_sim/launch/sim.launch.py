@@ -105,6 +105,12 @@ def build(context):
                           get_package_share_directory('k7_sim'),
                           'config', 'gazebo_bridge.yaml')}]))
 
+    # odom → base_footprint 的 TF。
+    # 不用 DiffDrive 的 <tf_topic>：它发 gz.msgs.Pose_V，桥接成 TFMessage 后
+    # parent frame 会丢，tf2 里查不到 odom。这个节点直接读 /odom 自己发。
+    nodes.append(Node(package='k7_sim', executable='odom_tf_broadcaster', output='screen',
+                      parameters=[{'use_sim_time': True}]))
+
     if arg('rviz').lower() == 'true':
         nodes.append(Node(package='rviz2', executable='rviz2', output='screen',
                           arguments=['-d', os.path.join(
