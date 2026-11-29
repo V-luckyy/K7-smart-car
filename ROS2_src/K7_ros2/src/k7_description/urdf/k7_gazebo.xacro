@@ -50,11 +50,14 @@
 
     <!-- ================= 关节状态 ================= -->
     <!-- 显式指定 topic，避免默认的 /world/<world>/model/<model>/joint_state
-         把模型名耦合进桥接配置 -->
+         把模型名耦合进桥接配置。
+         update_rate 默认 0 表示每个仿真步都发，实测 999 Hz 白占桥接和 CPU；
+         控制栈不用 joint，这里只为 RViz 转轮子，50 Hz 足够。 -->
     <gazebo>
         <plugin filename="gz-sim-joint-state-publisher-system"
                 name="gz::sim::systems::JointStatePublisher">
             <topic>/joint_states</topic>
+            <update_rate>50</update_rate>
             <joint_name>left_wheel_joint</joint_name>
             <joint_name>right_wheel_joint</joint_name>
         </plugin>
