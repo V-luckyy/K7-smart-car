@@ -18,8 +18,8 @@
 `任务 Action / 遥控 -> task_manager -> controller_node -> command_guard -> serial_bridge -> STM32`
 
 - ROS 负责感知、任务、APF + Stanley、编队和记录；STM32 只执行速度与反馈。
-- 7 个活动包：`k7_msgs`、`k7_bringup`、`k7_camera`、`k7_control`、`k7_tasks`、`k7_experiment`、`k7_description`；相机用外部 `usb_cam`。
-- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。
+- 8 个活动包：`k7_msgs`、`k7_bringup`、`k7_camera`、`k7_control`、`k7_tasks`、`k7_experiment`、`k7_description`、`k7_sim`；相机用外部 `usb_cam`。`k7_sim` 只在 PC 端做 Gazebo 仿真，车上构建用 `--packages-skip k7_sim` 排除。
+- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口是 `k7_sim/launch/sim.launch.py`，同一套参数，起同一套控制节点、共用 `robot.yaml`，只把 `serial_bridge` 换成 Gazebo DiffDrive；不引入 ros2_control。
 - `test_mode:=no_perception` 跳过相机、Stanley-only，guard 限速 `test_speed_limit`；无避障，仅封闭空旷场地并保留现场急停。
 - 长任务用 Action，连续量用 topic，授权/停车/记录用 service；`command_guard` 是活动链路唯一 `cmd_vel` 发布者。
 - 一次只跑一种算法：正常模式仅 `apf_stanley`，无感知模式切 Stanley-only。
@@ -53,6 +53,7 @@
 | 启动、路径、遥控、停车、日志、排错 | [命令速查](docs/ROS2_命令速查.md) |
 | 多车坐标、启动顺序、网络与风险 | [编队说明](docs/多机编队_LeaderFollower_说明.md) |
 | 一主两从 ESP-NOW 固件、K7 桥与部署 | [架构手册](docs/K7_开发架构方案.md) 第 8 节 |
+| Gazebo 仿真入口、桥接与 TF | [架构手册](docs/K7_开发架构方案.md) 第 9 节 |
 | Windows 双板 USB/无线收发验证 | [测试说明](ESP32_src/windows_test/README.md) |
 | 实验记录格式与共用分析脚本 | [日志说明](logs/README.md) |
 | 待办任务、负责边界、交付验收 | [开发任务清单](docs/开发任务清单.md) |
@@ -78,4 +79,4 @@ ROS2_src/wheeltec_ros2/   第三方参考，不修改
 
 工作前完整阅读本文；代码遵循 karpathy-guidelines 和 ponytail，保留用户已有修改。更新事实只修改对应条目，不追加对话流水账。目录变动同步 README、AGENTS 和 docs 引用；大文件、编译产物和实验数据不得误提交。提交格式：`<类型>: <简述>`。
 
-交互架构图由 `docs/k7-architecture.json`（源码快照、图定义与接口字典）和 `docs/k7-architecture.template.html`（阅读界面）生成。`tools/build_architecture.py` 调用 Archify 验证四张图，将通过检查的完整图和 `k7_msgs` 原始定义嵌入 `docs/k7-architecture.html`，可独立离线打开。重新生成步骤见架构手册第 9 节。
+交互架构图由 `docs/k7-architecture.json`（源码快照、图定义与接口字典）和 `docs/k7-architecture.template.html`（阅读界面）生成。`tools/build_architecture.py` 调用 Archify 验证四张图，将通过检查的完整图和 `k7_msgs` 原始定义嵌入 `docs/k7-architecture.html`，可独立离线打开。重新生成步骤见架构手册第 10 节。
