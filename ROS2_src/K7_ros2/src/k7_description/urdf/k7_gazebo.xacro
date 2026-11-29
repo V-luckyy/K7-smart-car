@@ -75,7 +75,6 @@
             <topic>camera/image_raw</topic>
             <camera_info_topic>camera/camera_info</camera_info_topic>
             <gz_frame_id>camera_left_optical_frame</gz_frame_id>
-            <optical_frame_id>camera_left_optical_frame</optical_frame_id>
             <camera>
                 <horizontal_fov>1.047</horizontal_fov>
                 <image>
