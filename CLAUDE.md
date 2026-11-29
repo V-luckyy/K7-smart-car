@@ -18,8 +18,8 @@
 `任务 Action / 遥控 -> task_manager -> controller_node -> command_guard -> serial_bridge -> STM32`
 
 - ROS 负责感知、任务、APF + Stanley、编队和记录；STM32 只执行速度与反馈。
-- 8 个活动包：`k7_msgs`、`k7_bringup`、`k7_camera`、`k7_control`、`k7_tasks`、`k7_experiment`、`k7_description`、`k7_sim`；相机用外部 `usb_cam`。`k7_sim` 只在 PC 端做 Gazebo 仿真，车上构建用 `--packages-skip k7_sim` 排除。
-- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口是 `k7_sim/launch/sim.launch.py`，同一套参数，起同一套控制节点、共用 `robot.yaml`，只把 `serial_bridge` 换成 Gazebo DiffDrive；不引入 ros2_control。
+- 8 个活动包：`k7_msgs`、`k7_bringup`、`k7_camera`、`k7_control`、`k7_tasks`、`k7_experiment`、`k7_description`、`k7_sim`；相机用外部 `usb_cam`。`k7_sim` 只在 PC 端做 Gazebo 仿真，车上用 `--packages-skip k7_sim` 排除。
+- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口 `k7_sim/launch/sim.launch.py`，同一套节点与 `robot.yaml`，只换掉 `serial_bridge`，不引入 ros2_control。
 - `test_mode:=no_perception` 跳过相机、Stanley-only，guard 限速 `test_speed_limit`；无避障，仅封闭空旷场地并保留现场急停。
 - 长任务用 Action，连续量用 topic，授权/停车/记录用 service；`command_guard` 是活动链路唯一 `cmd_vel` 发布者。
 - 一次只跑一种算法：正常模式仅 `apf_stanley`，无感知模式切 Stanley-only。

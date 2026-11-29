@@ -156,34 +156,24 @@ python3 src/k7_camera/scripts/stereo_match.py --left "$HOME/calibration_images/l
 
 ## 10. Gazebo 仿真（PC 端，不接车）
 
-本节在 PC 上执行，工作区是本仓库的 `ROS2_src/K7_ros2`（不是车上的 `~/Code/K7_ros2`）。仿真包**不要**在车上构建，装依赖时也要排除：
+本节在 PC 上执行，工作区是本仓库的 `ROS2_src/K7_ros2`。仿真包不上车，构建与装依赖都要排除：
 
 ```bash
 colcon build --packages-skip k7_sim
 rosdep install --from-paths src --ignore-src -y --skip-keys ros_gz_sim --skip-keys ros_gz_bridge
 ```
 
-PC 上启动。控制链路与实车完全相同（`task_manager → controller_node → command_guard`），只把 `serial_bridge` 换成 Gazebo DiffDrive：
+控制链路与实车相同，只把 `serial_bridge` 换成 Gazebo DiffDrive：
 
 ```bash
 ros2 launch k7_sim sim.launch.py profile:=manual
-ros2 launch k7_sim sim.launch.py profile:=trajectory
-ros2 launch k7_sim sim.launch.py profile:=manual headless:=true rviz:=false
-```
-
-仿真下没有 namespace，所有 topic 都是根级的（`/odom`、`/cmd_vel`），不要按 `car1` 前缀查。`test_mode` 当前只接受 `no_perception`：仿真相机是单目，`stereo_obstacles` 要的是左右并排一张图。
-
-检查仿真是否健康：
-
-```bash
-ros2 topic echo /odom --once                    # frame_id=odom, child_frame_id=base_footprint
-ros2 topic echo /cmd_vel                        # TwistStamped, frame_id=base_link
+ros2 launch k7_sim sim.launch.py profile:=trajectory headless:=true rviz:=false
+ros2 topic echo /odom --once                    # frame_id=odom，child_frame_id=base_footprint
 ros2 run tf2_ros tf2_echo odom base_footprint
-ros2 topic hz /odom                             # 约 20 Hz
 ros2 topic echo /control/status --once
 ```
 
-手动模式与实车规则一致，但时间戳必须走仿真时钟，否则 `stamp_fresh` 立刻判过期：
+仿真没有 namespace，话题都在根级（`/odom`、`/cmd_vel`），不要按 `car1` 前缀查；`test_mode` 只接受 `no_perception`。手动授权同第 5 节，但时间戳必须走仿真时钟，否则 `stamp_fresh` 立刻判过期：
 
 ```bash
 ros2 topic pub -s -r 20 /teleop/cmd_vel geometry_msgs/msg/TwistStamped \
@@ -191,13 +181,7 @@ ros2 topic pub -s -r 20 /teleop/cmd_vel geometry_msgs/msg/TwistStamped \
 ros2 service call /task/set_manual std_srvs/srv/SetBool "{data: true}"
 ```
 
-遥测中断超过 `manual_timeout`（0.25 s）会转 FAULT。FAULT 不能直接重发任务，先回到 IDLE：
-
-```bash
-ros2 service call /task/stop std_srvs/srv/Trigger "{}"
-```
-
-停车与排错命令同第 6、8 节，把 `/car1/` 前缀去掉即可。
+遥测中断超过 0.25 s 转 FAULT；FAULT 不自动恢复，先 `ros2 service call /task/stop std_srvs/srv/Trigger "{}"` 回 IDLE 再重发。排错同第 6、8 节，去掉 `/car1/` 前缀即可。
 
 ## 11. SSH 多终端（tmux）
 

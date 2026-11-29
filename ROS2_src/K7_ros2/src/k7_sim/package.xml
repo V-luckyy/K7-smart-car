@@ -3,23 +3,20 @@
 <package format="3">
   <name>k7_sim</name>
   <version>0.1.0</version>
-  <description>K7 的 Gazebo 仿真启动层：仿真世界、ROS↔Gazebo 桥接与总启动文件。实车不需要这个包，可用 colcon build --packages-skip k7_sim 完全跳过</description>
+  <description>K7 Gazebo 仿真启动层：仿真世界、ROS↔Gazebo 桥接与总启动文件；实车不需要，用 --packages-skip k7_sim 跳过</description>
   <maintainer email="user@todo.todo">k7</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <!-- 被仿真的对象：模型 + 实车同一套控制栈 -->
   <exec_depend>k7_description</exec_depend>
   <exec_depend>k7_bringup</exec_depend>
   <exec_depend>k7_control</exec_depend>
   <exec_depend>k7_tasks</exec_depend>
   <exec_depend>k7_experiment</exec_depend>
-
-  <!-- Gazebo 侧：只有这个包依赖，实车包一个都不带 -->
+  <!-- 只有本包依赖 Gazebo，实车包一个都不带 -->
   <exec_depend>ros_gz_sim</exec_depend>
   <exec_depend>ros_gz_bridge</exec_depend>
-
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
@@ -27,8 +24,6 @@
   <exec_depend>xacro</exec_depend>
   <exec_depend>rviz2</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
-
-  <!-- odom_tf_broadcaster：把 /odom 转成 TF（odom → base_footprint） -->
   <exec_depend>rclpy</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
