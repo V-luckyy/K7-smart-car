@@ -15,8 +15,11 @@ install(DIRECTORY launch config worlds
 
 # 从 /odom 广播 odom → base_footprint 的小节点。
 # 装到 lib/${PROJECT_NAME} 下，用 ros2 run k7_sim odom_tf_broadcaster 启动。
+# RENAME 不能省：install(PROGRAMS) 默认保留原文件名，
+# 装成 odom_tf_broadcaster.py 的话 ros2 run 按不带扩展名的名字找不到它。
 install(PROGRAMS scripts/odom_tf_broadcaster.py
   DESTINATION lib/${PROJECT_NAME}
+  RENAME odom_tf_broadcaster
 )
 
 ament_package()
