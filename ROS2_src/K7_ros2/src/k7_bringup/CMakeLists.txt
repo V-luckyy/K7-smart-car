@@ -29,7 +29,7 @@ add_library(k7_serial_lib STATIC
 target_include_directories(k7_serial_lib PUBLIC third_party/serial/include)
 
 # vendored 的 wjwwood/serial 是第三方代码，不改进它的源码。
-# 它内部 list_ports_linux.cc 有两处会触发我们的严格警告：
+# 它内部 third_party/serial/src/impl/list_ports/list_ports_linux.cc 有两处会触发我们的严格警告：
 #   :57  glob_retval set but not used
 #   :246 vsnprintf 的 int 返回值去比 size_t（已先判过 <0，逻辑安全）
 # 只对这个库关掉这两条，免得第三方噪音把自家代码的警告淹掉。
