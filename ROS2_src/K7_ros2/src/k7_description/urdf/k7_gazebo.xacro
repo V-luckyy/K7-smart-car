@@ -4,11 +4,10 @@
 
   这一层替代的是实车的 serial_bridge：
     - 实车：STM32 固件算 odom，serial_bridge 发 /odom 和 odom→base_link
-    - 仿真：gz-sim-diff-drive-system 直接算 odom 并广播 odom→base_link
-  两边对外的话题名和 TF 结构必须一致，否则 k7_control / k7_tasks 接不上。
-
-  child_frame_id 写 base_link（不是 base_footprint）：
-  k7_control 的 base_frame 参数就是 base_link，中间不要再插一层。
+    - 仿真：gz-sim-diff-drive-system 直接算 odom 并广播 odom→base_footprint
+  两边对外的话题名必须一致，否则 k7_control / k7_tasks 接不上。
+  TF 链在两边都是 odom → base_footprint → base_link（见 k7_base.xacro），
+  k7_control 的 base_frame 参数是 base_link，查 TF 时走链上最后一段。
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
     <xacro:include filename="k7_common.xacro"/>
@@ -41,7 +40,10 @@
             <tf_topic>tf</tf_topic>
             <odom_publish_frequency>20</odom_publish_frequency>
             <frame_id>odom</frame_id>
-            <child_frame_id>base_link</child_frame_id>
+            <!-- 发 odom→base_footprint，不是 odom→base_link：
+                 base_footprint 才是贴地的平面位姿（REP-105），
+                 base_footprint→base_link 由 robot_state_publisher 补 -->
+            <child_frame_id>base_footprint</child_frame_id>
             <max_linear_acceleration>1.0</max_linear_acceleration>
         </plugin>
     </gazebo>

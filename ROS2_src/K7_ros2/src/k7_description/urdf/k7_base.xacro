@@ -5,12 +5,27 @@
   frame 命名与实车保持一致，原因：k7_control / k7_tasks 的 base_frame 参数写的是
   base_link，odom_frame 写的是 odom；换成别的名字控制链就查不到 TF。
 
-  base_link 位于车体几何中心（沿用原 k7_robot.urdf 约定），
-  轮轴在车体下方 base_height/2 处，轮底即地面
-  （见 k7_common.xacro 的 ground_z / spawn_z）。
+  TF 树（标准 REP-105）：
+      odom ──(DiffDrive 插件)──> base_footprint ──(fixed)──> base_link ──> 轮/万向轮/相机
+  base_footprint 贴地、只有 yaw；base_link 在车体几何中心，比地面高 footprint_offset。
 -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
     <xacro:include filename="k7_common.xacro"/>
+
+    <!-- ================= 地面投影坐标系 ================= -->
+    <!--
+      base_footprint 是 base_link 在地面上的投影：z 恒为 0，只有 yaw，不随车体倾斜。
+      标准 TF 链是 odom → base_footprint → base_link → 其余部件（REP-105）。
+      仿真里 odom→base_footprint 由 gz DiffDrive 插件发布，
+      base_footprint→base_link 由 robot_state_publisher 按下面这个 fixed joint 发布。
+    -->
+    <link name="base_footprint"/>
+
+    <joint name="base_joint" type="fixed">
+        <parent link="base_footprint"/>
+        <child link="base_link"/>
+        <origin xyz="0 0 ${footprint_offset}" rpy="0 0 0"/>
+    </joint>
 
     <!-- ================= 底盘主体 ================= -->
     <link name="base_link">

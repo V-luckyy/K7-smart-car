@@ -39,12 +39,15 @@
     <xacro:property name="camera_mass"   value="0.05"/>
 
     <!-- ================= 由上面推导，别手改 ================= -->
-    <!-- base_link 放在车体几何中心；轮轴在车底，轮底即地面 -->
+    <!-- base_link 放在车体几何中心；轮轴在车体下方 base_height/2 -->
     <xacro:property name="axle_z"    value="${-base_height/2.0}"/>
+    <!-- 地面相对 base_link 的高度（负值），轮底就落在这个平面 -->
     <xacro:property name="ground_z"  value="${axle_z - wheel_radius}"/>
+    <!-- base_footprint 在地面，到 base_link 的偏移就是这个值的相反数 -->
+    <xacro:property name="footprint_offset" value="${-ground_z}"/>
     <xacro:property name="caster_z"  value="${ground_z + caster_radius}"/>
-    <!-- Gazebo 里模型原点（base_link）的落座高度，launch 的 -z 用这个值 -->
-    <xacro:property name="spawn_z"   value="${-ground_z}"/>
+    <!-- Gazebo 里模型根（base_footprint）的落座高度，留一点余量避免与地面互相穿插 -->
+    <xacro:property name="spawn_z"   value="0.01"/>
 
     <!-- ================= 惯量宏 ================= -->
     <xacro:macro name="box_inertia" params="m x y z o_xyz o_rpy">

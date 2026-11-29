@@ -27,8 +27,9 @@ from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
-# 与 k7_common.xacro 的派生值对应：spawn_z = base_height/2 + wheel_radius = 0.04 + 0.0625
-DEFAULT_SPAWN_Z = '0.1025'
+# 模型根是 base_footprint（贴地），所以落座高度只需留一点余量避免与地面穿插；
+# 轮底自动落在 z=0，与 k7_common.xacro 的 footprint_offset 推导一致
+DEFAULT_SPAWN_Z = '0.01'
 
 # URDF 里的 frame 名，与实车一致；k7_control 的 base_frame 参数就取这个
 BASE_FRAME = 'base_link'
