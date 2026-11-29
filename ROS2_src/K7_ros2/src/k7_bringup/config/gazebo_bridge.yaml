@@ -1,0 +1,55 @@
+# Gazebo ↔ ROS 2 话题桥接（ros_gz_bridge parameter_bridge 的 config_file 格式）
+#
+# 这张表决定了仿真能不能被 K7 控制栈直接驱动。对照关系：
+#   /odom      ← Gazebo DiffDrive 算出来的里程计，替代实车 STM32 固件
+#   /cmd_vel   → Gazebo DiffDrive，command_guard 发的就是 TwistStamped
+#   /tf        ← 由 DiffDrive 广播 odom→base_link；base_link→轮子的 TF 由 robot_state_publisher 出
+#   /clock     → 单向 GZ_TO_ROS。务必不要反向桥接，否则 Gazebo 会改用
+#                /world/<name>/clock，两边时钟对不上，use_sim_time 的节点全部超时
+#
+# joint_states 的 gz 侧用 /joint_states（不是默认的
+# /world/<world>/model/<model>/joint_state），这样桥接配置不用耦合模型名。
+
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/joint_states"
+  gz_topic_name: "/joint_states"
+  ros_type_name: "sensor_msgs/msg/JointState"
+  gz_type_name: "gz.msgs.Model"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/tf"
+  gz_topic_name: "/tf"
+  ros_type_name: "tf2_msgs/msg/TFMessage"
+  gz_type_name: "gz.msgs.Pose_V"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/cmd_vel"
+  gz_topic_name: "/cmd_vel"
+  ros_type_name: "geometry_msgs/msg/TwistStamped"
+  gz_type_name: "gz.msgs.Twist"
+  direction: ROS_TO_GZ
+
+- ros_topic_name: "/odom"
+  gz_topic_name: "/odom"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS
+
+# 相机（单目，仅供肉眼确认 / RViz 显示；
+# k7_camera/stereo_obstacles 需要左右并排的图，仿真这边没做，见 sim.launch.py 的 test_mode）
+- ros_topic_name: "/camera/image_raw"
+  gz_topic_name: "/camera/image_raw"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+
+- ros_topic_name: "/camera/camera_info"
+  gz_topic_name: "/camera/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
