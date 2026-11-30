@@ -12,7 +12,7 @@ colcon build --symlink-install --parallel-workers 2
 source install/setup.bash
 ```
 
-新终端也要 source 系统与本工作区。`colcon list` 应只有架构手册列出的 7 个自有包；旧算法包和节点已从源码删除。出现旧包/旧节点时，按[升级清理](K7_上手操作指南.md#3-k7-软件部署)替换旧 src、清理 build/install/log 并使用新终端，不要混用历史 overlay。任务统一用 launch，已删除旧 run/ 脚本。
+新终端也要 source 系统与本工作区。`colcon list` 应只有架构手册列出的 8 个自有包（`k7_sim` 只用于 PC 端仿真）；旧算法包和节点已从源码删除。出现旧包/旧节点时，按[升级清理](K7_上手操作指南.md#3-k7-软件部署)替换旧 src、清理 build/install/log 并使用新终端，不要混用历史 overlay。任务统一用 launch，已删除旧 run/ 脚本。
 
 断电后先保留日志、检查磁盘空间和源码，再尝试 `colcon build --symlink-install --cmake-clean-cache --parallel-workers 2`。仍有旧目标时，可在确认当前目录后将 `build`、`install`、`log` 重命名备份，在只 source 系统 ROS 的新终端重建；不要删除源码。日志中的 undefined reference 不能仅凭“曾断电”判为硬件故障。
 
@@ -154,6 +154,35 @@ python3 src/k7_camera/scripts/stereo_match.py --left "$HOME/calibration_images/l
 
 采集工具自带 8888 端口预览，启动后按终端提示采集；不完成标定求解。离线匹配使用 OpenCV contrib 的 WLS，不是运行节点；运行时通过统一配置 `stereo_obstacles.publish_depth` 开关深度输出，不另起旧 depth/splitter 节点。
 
-## 10. SSH 多终端（tmux）
+## 10. Gazebo 仿真（PC 端，不接车）
+
+本节在 PC 上执行，工作区是本仓库的 `ROS2_src/K7_ros2`。仿真包不上车，构建与装依赖都要排除：
+
+```bash
+colcon build --packages-skip k7_sim
+rosdep install --from-paths src --ignore-src -y --skip-keys ros_gz_sim --skip-keys ros_gz_bridge
+```
+
+控制链路与实车相同，只把 `serial_bridge` 换成 Gazebo DiffDrive：
+
+```bash
+ros2 launch k7_sim sim.launch.py profile:=manual
+ros2 launch k7_sim sim.launch.py profile:=trajectory headless:=true rviz:=false
+ros2 topic echo /odom --once                    # frame_id=odom，child_frame_id=base_footprint
+ros2 run tf2_ros tf2_echo odom base_footprint
+ros2 topic echo /control/status --once
+```
+
+仿真没有 namespace，话题都在根级（`/odom`、`/cmd_vel`），不要按 `car1` 前缀查；`test_mode` 只接受 `no_perception`。手动授权同第 5 节，但时间戳必须走仿真时钟，否则 `stamp_fresh` 立刻判过期：
+
+```bash
+ros2 topic pub -s -r 20 /teleop/cmd_vel geometry_msgs/msg/TwistStamped \
+  "{header: {frame_id: base_link, stamp: now}, twist: {linear: {x: 0.2}}}"
+ros2 service call /task/set_manual std_srvs/srv/SetBool "{data: true}"
+```
+
+遥测中断超过 0.25 s 转 FAULT；FAULT 不自动恢复，先 `ros2 service call /task/stop std_srvs/srv/Trigger "{}"` 回 IDLE 再重发。排错同第 6、8 节，去掉 `/car1/` 前缀即可。
+
+## 11. SSH 多终端（tmux）
 
 SSH 调试需要多个终端时可用 `tmux new -s k7`；掉线重连用 `tmux attach -t k7`，列出会话用 `tmux ls`。会话内先按 `Ctrl+b`，再按 `c` 新建窗口、`%` 左右分屏、`d` 脱离；脱离后节点仍在运行，实验结束要逐车停车并检查残留进程。

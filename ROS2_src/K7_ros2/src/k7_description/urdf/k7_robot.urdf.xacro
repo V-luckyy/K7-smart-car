@@ -1,0 +1,29 @@
+<?xml version="1.0"?>
+<!--
+  K7 智能小车 URDF 主文件（两轮差速，C50X 底盘）
+
+  这一个文件同时服务两个场景，靠 sim 参数切换：
+    实车 / RViz：  xacro k7_robot.urdf.xacro                    （只出几何与 TF）
+    仿真：         xacro k7_robot.urdf.xacro sim:=true          （额外加载 Gazebo 插件）
+
+  几何依据：轮距 0.329m、轮径 0.125m（C50X 官方参数，见 CLAUDE.md 13.1）
+  注意：车体尺寸/相机位置为近似值，仅用于可视化与 TF；
+        实车里程计由 STM32 固件正运动学给出，不依赖本文件。
+        装车后请实测修正 base_link 尺寸与 camera_link 位置。
+
+  include 顺序有讲究：k7_base / k7_gazebo 依赖 k7_common 里的 property，
+  而 k7_materials 里的 <material> 只能出现一次，所以只在这里 include。
+-->
+<robot name="k7_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <xacro:arg name="sim" default="false"/>
+
+    <xacro:include filename="k7_common.xacro"/>
+    <xacro:include filename="k7_materials.xacro"/>
+    <xacro:include filename="k7_base.xacro"/>
+
+    <xacro:if value="$(arg sim)">
+        <xacro:include filename="k7_gazebo.xacro"/>
+    </xacro:if>
+
+</robot>

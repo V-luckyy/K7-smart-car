@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!--
+  材质定义，独立成文件。
+  URDF 里 <material name> 必须全局唯一，重复定义会让 check_urdf 报
+  "material 'xxx' is not unique" 并解析失败。
+  所以本文件只能在主文件里 include 一次；子文件按名字引用即可。
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+    <material name="k7_grey">
+        <color rgba="0.5 0.5 0.5 1.0"/>
+    </material>
+
+    <material name="k7_dark_grey">
+        <color rgba="0.3 0.3 0.3 1.0"/>
+    </material>
+
+    <material name="k7_black">
+        <color rgba="0.1 0.1 0.1 1.0"/>
+    </material>
+
+    <material name="k7_blue">
+        <color rgba="0.1 0.1 0.6 1.0"/>
+    </material>
+
+</robot>

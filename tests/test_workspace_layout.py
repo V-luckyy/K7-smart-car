@@ -15,10 +15,13 @@ class WorkspaceLayoutTests(unittest.TestCase):
     def test_only_current_packages_and_launch_are_present(self):
         names = {ET.parse(p).findtext('name') for p in SRC.rglob('package.xml')}
         self.assertEqual(names, {'k7_msgs', 'k7_bringup', 'k7_camera', 'k7_control',
-                                 'k7_tasks', 'k7_experiment', 'k7_description'})
+                                 'k7_tasks', 'k7_experiment', 'k7_description', 'k7_sim'})
         self.assertEqual(list(SRC.rglob('COLCON_IGNORE')), [])
-        self.assertEqual([p.relative_to(SRC).as_posix() for p in SRC.rglob('*.launch.py')],
-                         ['k7_bringup/launch/robot.launch.py'])
+        # 车辆入口只有一个；k7_description 的 display 与 k7_sim 的 sim 只在 PC 端用
+        launches = sorted(p.relative_to(SRC).as_posix() for p in SRC.rglob('*.launch.py'))
+        self.assertEqual(launches, ['k7_bringup/launch/robot.launch.py',
+                                    'k7_description/launch/display.launch.py',
+                                    'k7_sim/launch/sim.launch.py'])
 
     def test_exported_interfaces_and_install_inputs_exist(self):
         cmake = (SRC / 'k7_msgs/CMakeLists.txt').read_text(encoding='utf-8')

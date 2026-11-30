@@ -22,7 +22,7 @@ RK3576 / Ubuntu 24.04 / ROS 2 Jazzy + STM32F407 两轮差速底盘。正常模�
 ## 目录
 
 ```text
-ROS2_src/K7_ros2/src/  7 个自有包（msgs/bringup/camera/control/tasks/experiment/description）
+ROS2_src/K7_ros2/src/  8 个自有包（msgs/bringup/camera/control/tasks/experiment/description/sim）
 STM32F407VET6_src/     Keil 工程，底盘执行与保护
 ESP32_src/             ESP-NOW 固件与 Windows 双板测试
 docs/                  当前手册与架构图
@@ -42,7 +42,7 @@ source install/setup.bash
 ros2 launch k7_bringup robot.launch.py namespace:=car1 profile:=trajectory
 ```
 
-多车编队见[编队说明](docs/多机编队_LeaderFollower_说明.md)，ESP-NOW 一主两从见[架构手册](docs/K7_开发架构方案.md)第 8 节。功能测试可加 `test_mode:=no_perception`：跳过相机、Stanley-only、guard 限速；无避障，仅封闭空旷场地并保留现场急停。
+多车编队见[编队说明](docs/多机编队_LeaderFollower_说明.md)，ESP-NOW 一主两从见[架构手册](docs/K7_开发架构方案.md)第 8 节。功能测试可加 `test_mode:=no_perception`：跳过相机、Stanley-only、guard 限速；无避障，仅封闭空旷场地并保留现场急停。PC 端无硬件验证见[命令速查](docs/ROS2_命令速查.md)第 10 节，车上构建加 `--packages-skip k7_sim`。
 
 ## 协作
 

@@ -1,0 +1,93 @@
+<?xml version="1.0"?>
+<!--
+  Gazebo 仿真层。只在 sim:=true 时被主文件 include（见 k7_robot.urdf.xacro）。
+
+  这一层替代的是实车的 serial_bridge：
+    - 实车：STM32 固件算 odom，serial_bridge 发 /odom 和 odom→base_link
+    - 仿真：gz-sim-diff-drive-system 直接算 odom 并广播 odom→base_footprint
+  两边对外的话题名必须一致，否则 k7_control / k7_tasks 接不上。
+  TF 链在两边都是 odom → base_footprint → base_link（见 k7_base.xacro），
+  k7_control 的 base_frame 参数是 base_link，查 TF 时走链上最后一段。
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+    <xacro:include filename="k7_common.xacro"/>
+
+    <!-- ================= 摩擦 ================= -->
+    <!-- 驱动轮要抓地，万向轮要顺滑 -->
+    <gazebo reference="left_wheel_link">
+        <mu1>1.0</mu1>
+        <mu2>1.0</mu2>
+    </gazebo>
+    <gazebo reference="right_wheel_link">
+        <mu1>1.0</mu1>
+        <mu2>1.0</mu2>
+    </gazebo>
+    <gazebo reference="caster_link">
+        <mu1>0.0</mu1>
+        <mu2>0.0</mu2>
+    </gazebo>
+
+    <!-- ================= 差速驱动 ================= -->
+    <gazebo>
+        <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
+            <left_joint>left_wheel_joint</left_joint>
+            <right_joint>right_wheel_joint</right_joint>
+            <wheel_separation>${wheel_track}</wheel_separation>
+            <wheel_radius>${wheel_radius}</wheel_radius>
+            <!-- 接收 TwistStamped（command_guard 发的就是 TwistStamped） -->
+            <topic>cmd_vel</topic>
+            <odom_topic>odom</odom_topic>
+            <odom_publish_frequency>20</odom_publish_frequency>
+            <frame_id>odom</frame_id>
+            <child_frame_id>base_footprint</child_frame_id>
+            <max_linear_acceleration>1.0</max_linear_acceleration>
+            <!-- 刻意不设 <tf_topic>：gz 这里发的是 Pose_V，经 ros_gz_bridge
+                 转成 TFMessage 后 parent frame 会丢，tf2 里查不到 odom。
+                 odom→base_footprint 的 TF 由 k7_sim 的 odom_tf_broadcaster
+                 订阅 /odom 自己广播，frame 取自消息本身。 -->
+        </plugin>
+    </gazebo>
+
+    <!-- ================= 关节状态 ================= -->
+    <!-- 显式指定 topic，避免默认的 /world/<world>/model/<model>/joint_state
+         把模型名耦合进桥接配置。
+         update_rate 默认 0 表示每个仿真步都发，实测 999 Hz 白占桥接和 CPU；
+         控制栈不用 joint，这里只为 RViz 转轮子，50 Hz 足够。 -->
+    <gazebo>
+        <plugin filename="gz-sim-joint-state-publisher-system"
+                name="gz::sim::systems::JointStatePublisher">
+            <topic>/joint_states</topic>
+            <update_rate>50</update_rate>
+            <joint_name>left_wheel_joint</joint_name>
+            <joint_name>right_wheel_joint</joint_name>
+        </plugin>
+    </gazebo>
+
+    <!-- ================= 相机 ================= -->
+    <!-- 单目。实车是双目并排（usb_cam 出 3840x1080），
+         k7_camera/stereo_obstacles 要求一张图里左右各一半，
+         仿真这边没做，所以仿真默认跑 test_mode:=no_perception。
+         这里出图只用于肉眼确认和在 RViz 里看。 -->
+    <gazebo reference="camera_link">
+        <sensor name="k7_camera" type="camera">
+            <update_rate>30</update_rate>
+            <visualize>true</visualize>
+            <topic>camera/image_raw</topic>
+            <camera_info_topic>camera/camera_info</camera_info_topic>
+            <gz_frame_id>camera_left_optical_frame</gz_frame_id>
+            <camera>
+                <horizontal_fov>1.047</horizontal_fov>
+                <image>
+                    <width>640</width>
+                    <height>480</height>
+                    <format>R8G8B8</format>
+                </image>
+                <clip>
+                    <near>0.1</near>
+                    <far>100</far>
+                </clip>
+            </camera>
+        </sensor>
+    </gazebo>
+
+</robot>
