@@ -11,7 +11,7 @@ def finite(*values):
     return all(math.isfinite(v) for v in values)
 
 
-def limit_drive(v, w, track, wheel_limit, forward_only=False):
+def limit_drive(v, w, track, wheel_limit, forward_only=False, lateral_accel_limit=0.0):
     if not finite(v, w, track, wheel_limit) or track <= 0 or wheel_limit <= 0:
         return 0.0, 0.0
     if forward_only:
@@ -19,11 +19,13 @@ def limit_drive(v, w, track, wheel_limit, forward_only=False):
         w = max(-2 * v / track, min(2 * v / track, w))
     left, right = v - w * track / 2, v + w * track / 2
     scale = max(1.0, abs(left) / wheel_limit, abs(right) / wheel_limit)
+    if lateral_accel_limit > 0:
+        scale = max(scale, math.sqrt(abs(v*w) / lateral_accel_limit))
     return v / scale, w / scale
 
 
-def project(path, x, y):
-    """Nearest segment: distance, signed left correction, yaw, arc, total."""
+def _project_with_point(path, x, y):
+    """Nearest segment metrics plus its clamped projection (odom metres)."""
     best = None
     arc = 0.0
     for a, b in zip(path, path[1:]):
@@ -35,13 +37,19 @@ def project(path, x, y):
         px, py = a[0] + t*dx, a[1] + t*dy
         distance = math.hypot(x-px, y-py)
         item = (distance, ((px-x)*(-dy) + (py-y)*dx) / length,
-                math.atan2(dy, dx), arc + t*length)
+                math.atan2(dy, dx), arc + t*length, px, py)
         if best is None or distance < best[0]:
             best = item
         arc += length
     if best is None:
         raise ValueError('path must contain a nonzero segment')
-    return (*best, arc)
+    distance, cte, heading, progress, px, py = best
+    return (distance, cte, heading, progress, arc), (px, py)
+
+
+def project(path, x, y):
+    """Nearest segment: distance, signed left correction, yaw, arc, total."""
+    return _project_with_point(path, x, y)[0]
 
 
 def valid_scan(ranges, minimum, maximum):
@@ -98,11 +106,15 @@ class Authority:
         return v, w
 
 
-def stanley_turn(path, pose, speed, measured_speed, p):
+def stanley_projection(path, pose, distance):
     x, y, yaw = pose
+    return _project_with_point(path, x + distance*math.cos(yaw), y + distance*math.sin(yaw))
+
+
+def stanley_turn(path, pose, speed, measured_speed, p):
+    yaw = pose[2]
     distance = p['control_point']
-    _, cte, heading, _, _ = project(path, x + distance*math.cos(yaw),
-                                    y + distance*math.sin(yaw))
+    (_, cte, heading, _, _), _ = stanley_projection(path, pose, distance)
     heading_error = wrap(heading-yaw)
     steer = heading_error + math.atan2(p['stanley_gain']*cte,
                                        abs(measured_speed)+p['soft_speed'])

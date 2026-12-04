@@ -11,12 +11,14 @@ What it does (all over SSH, from this PC):
   5. waits for all three to report "path complete"
   6. stops the three tasks, kills the loggers
   7. copies odom CSVs + ref_path logs into logs/formation_<timestamp>/
-  8. runs tools/analyze_formation.py to produce formation_plot.png
+  8. runs tools/analyze_formation.py to produce separate trajectory and position-error plots
 
 Environment: the three K7 boards are reachable over SSH; default lab IPs below.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime
+import json
 import os
 import subprocess
 import sys
@@ -101,7 +103,11 @@ def main():
     print('[4/8] start odometry loggers')
     logger = ROOT / 'tools' / 'odom_logger.py'
     for car, ip, dom in CARS:
+        check(scp(ip, ROOT/'ROS2_src/K7_ros2/src/k7_experiment/k7_experiment/odom_csv.py',
+                  '/tmp/odom_csv.py', args.key), f'upload CSV writer {car}')
         check(scp(ip, logger, '/tmp/odom_logger.py', args.key), f'upload logger {car}')
+        if car == 'car1':
+            check(ssh(ip, 'rm -f /tmp/reference_car1.csv', args.key), 'clear previous reference')
         cmd = (f'{SETUP} export ROS_DOMAIN_ID={dom}; '
                f'nohup timeout {int(args.timeout) + 60} python3 /tmp/odom_logger.py {car} '
                f'> /tmp/logger_{car}.log 2>&1 & echo ok')
@@ -109,11 +115,15 @@ def main():
     time.sleep(2)
 
     print('[5/8] send reference path to each car')
-    for car, ip, dom in CARS:
+    def send_ref(car_spec):
+        car, ip, dom = car_spec
         cmd = (f'{SETUP} export ROS_DOMAIN_ID={dom}; '
                f'nohup ros2 run k7_tasks ref_path --ros-args -r __ns:=/{car} '
                f'-p shape:={args.shape} > /tmp/ref_path_{car}.log 2>&1 & echo ok')
         check(ssh(ip, cmd, args.key), f'ref_path {car}')
+
+    with ThreadPoolExecutor(max_workers=len(CARS)) as pool:
+        list(pool.map(send_ref, CARS))
 
     print('[6/8] wait for completion')
     deadline = time.time() + args.timeout
@@ -138,10 +148,15 @@ def main():
 
     print('[8/8] fetch data and analyze')
     for car, ip, dom in CARS:
-        fetch(ip, f'/tmp/odom_{car}.csv', run_dir / f'odom_{car}.csv', args.key)
+        check(fetch(ip, f'/tmp/odom_{car}.csv', run_dir / f'odom_{car}.csv', args.key), f'fetch {car} odom')
+        if car == 'car1':
+            check(fetch(ip, '/tmp/reference_car1.csv', run_dir/'reference_car1.csv', args.key),
+                  'fetch leader reference')
         fetch(ip, f'/tmp/ref_path_{car}.log', run_dir / f'ref_path_{car}.log', args.key)
+    (run_dir/'mission.json').write_text(json.dumps(dict(shape=args.shape, layout='triangle',
+        slot_schedule='waypoint_fraction'), indent=2))
     subprocess.run([sys.executable, str(ROOT / 'tools' / 'analyze_formation.py'),
-                    str(run_dir), args.shape], check=False)
+                    str(run_dir), args.shape], check=True)
     print('done:', run_dir)
 
 

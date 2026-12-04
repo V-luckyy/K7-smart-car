@@ -12,6 +12,10 @@
   <exec_depend>k7_description</exec_depend>
   <exec_depend>k7_bringup</exec_depend>
   <exec_depend>k7_control</exec_depend>
+  <exec_depend>k7_msgs</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>std_srvs</exec_depend>
+  <exec_depend>builtin_interfaces</exec_depend>
   <exec_depend>k7_tasks</exec_depend>
   <exec_depend>k7_experiment</exec_depend>
   <!-- 只有本包依赖 Gazebo，实车包一个都不带 -->

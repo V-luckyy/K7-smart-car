@@ -9,12 +9,13 @@ from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from k7_msgs.msg import ControlReference, MotionCommand
 from .core import finite, project, stanley, valid_scan
-from .ros_utils import diagnostic, fields, parameters, permission, stamp_fresh, yaw
+from .ros_utils import elapsed_clock, diagnostic, fields, parameters, permission, stamp_fresh, yaw
 
 
 class Controller(Node):
     def __init__(self):
         super().__init__('controller_node')
+        self.elapsed_now = elapsed_clock(self)
         self.p = parameters(self, dict(algorithm='apf_stanley', rate=20.0,
             sensor_timeout=0.4, control_point=0.25, stanley_gain=1.0,
             soft_speed=0.1, max_steer=0.8, track=0.329, wheel_limit=0.35,
@@ -59,7 +60,7 @@ class Controller(Node):
         if token != self.token:
             self.path, self.ref = [], None
         self.token, self.auto = token, data.get('source') == '2'
-        self.guard_time = time.monotonic()
+        self.guard_time = self.elapsed_now()
 
     def reference_cb(self, msg):
         if (not self.auto or bytes(msg.permission_id.uuid) != self.token or
@@ -83,16 +84,16 @@ class Controller(Node):
         if (msg.header.frame_id == self.p['odom_frame'] and finite(*pose, msg.twist.twist.linear.x)
                 and stamp_fresh(self, msg.header.stamp, self.p['sensor_timeout'])):
             self.pose, self.measured_speed = pose, msg.twist.twist.linear.x
-            self.odom_time = time.monotonic()
+            self.odom_time = self.elapsed_now()
 
     def scan_cb(self, msg):
         if (msg.header.frame_id == self.p['base_frame'] and
                 stamp_fresh(self, msg.header.stamp, self.p['sensor_timeout']) and
                 valid_scan(msg.ranges, msg.range_min, msg.range_max)):
-            self.scan, self.scan_time = msg, time.monotonic()
+            self.scan, self.scan_time = msg, self.elapsed_now()
 
     def tick(self):
-        now = time.monotonic()
+        now = self.elapsed_now()
         if (not self.auto or self.ref is None or now-self.guard_time > 2.5 or
                 now-self.odom_time > self.p['sensor_timeout'] or
                 (not self.p['no_perception_test'] and

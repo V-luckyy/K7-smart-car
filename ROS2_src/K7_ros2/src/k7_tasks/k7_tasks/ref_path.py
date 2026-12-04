@@ -49,7 +49,16 @@ def figure8(count=500, half_length=4.0, lateral=2.0):
     return points
 
 
-SHAPES = {'spiral': spiral, 'figure8': figure8}
+def line(count=161, length=8.0):
+    return [(length*i/(count-1), 0.0) for i in range(count)]
+
+
+def circle(count=361, radius=2.0):
+    angles = (math.tau*i/(count-1) for i in range(count))
+    return [(radius*math.sin(a), radius*(1.0-math.cos(a))) for a in angles]
+
+
+SHAPES = {'line': line, 'circle': circle, 'figure8': figure8, 'spiral': spiral}
 
 
 def formation_path(vehicle='car1', shape='spiral'):
@@ -114,12 +123,33 @@ def formation_path(vehicle='car1', shape='spiral'):
     return result, (ox, oy)
 
 
+def make_path_goal(namespace, shape, *, align_start=False, speed=0.10):
+    from geometry_msgs.msg import PoseStamped
+    from nav_msgs.msg import Path
+    from k7_msgs.action import FollowPath
+
+    path = Path()
+    path.header.frame_id = namespace + '/odom' if namespace else 'odom'
+    points, _ = formation_path(namespace or 'car1', shape)
+    # Simulated fleets spawn facing odom +x; rotate the whole path about its start.
+    heading = points[0][2] if align_start else 0.0
+    c, s = math.cos(heading), math.sin(heading)
+    for x, y, yaw in points:
+        pose = PoseStamped()
+        pose.pose.position.x = c*x + s*y
+        pose.pose.position.y = -s*x + c*y
+        pose.pose.orientation.z = math.sin((yaw - heading) / 2)
+        pose.pose.orientation.w = math.cos((yaw - heading) / 2)
+        path.poses.append(pose)
+
+    return FollowPath.Goal(path=path, target_speed=speed,
+                           position_tolerance=0.10, yaw_tolerance=0.15)
+
+
 def main(args=None):
     import rclpy
     from rclpy.action import ActionClient
     from rclpy.node import Node
-    from geometry_msgs.msg import PoseStamped
-    from nav_msgs.msg import Path
     from k7_msgs.action import FollowPath
 
     rclpy.init(args=args)
@@ -132,19 +162,7 @@ def main(args=None):
             return
         namespace = node.get_namespace().strip('/')
         client = ActionClient(node, FollowPath, 'task/follow_path')
-        path = Path()
-        path.header.frame_id = namespace + '/odom' if namespace else 'odom'
-        points, _ = formation_path(namespace or 'car1', shape)
-        for x, y, yaw in points:
-            pose = PoseStamped()
-            pose.pose.position.x = x
-            pose.pose.position.y = y
-            pose.pose.orientation.z = math.sin(yaw / 2)
-            pose.pose.orientation.w = math.cos(yaw / 2)
-            path.poses.append(pose)
-
-        goal = FollowPath.Goal(path=path, target_speed=0.10,
-                               position_tolerance=0.10, yaw_tolerance=0.15)
+        goal = make_path_goal(namespace, shape)
         client.wait_for_server()
         accepted = client.send_goal_async(goal)
         rclpy.spin_until_future_complete(node, accepted)

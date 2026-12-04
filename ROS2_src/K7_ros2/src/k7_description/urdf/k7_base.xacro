@@ -14,17 +14,18 @@
 
     <!-- ================= 地面投影坐标系 ================= -->
     <!--
-      base_footprint 是 base_link 在地面上的投影：z 恒为 0，只有 yaw，不随车体倾斜。
+      仿真的 DiffDrive 里程计积分驱动轴中点；车体几何中心在轴的前方。
       标准 TF 链是 odom → base_footprint → base_link → 其余部件（REP-105）。
       仿真里 odom→base_footprint 由 gz DiffDrive 插件发布，
       base_footprint→base_link 由 robot_state_publisher 按下面这个 fixed joint 发布。
     -->
+    <xacro:property name="sim_enabled" value="$(arg sim)"/>
     <link name="base_footprint"/>
 
     <joint name="base_joint" type="fixed">
         <parent link="base_footprint"/>
         <child link="base_link"/>
-        <origin xyz="0 0 ${footprint_offset}" rpy="0 0 0"/>
+        <origin xyz="${-wheel_offset_x if sim_enabled else 0.0} 0 ${footprint_offset}" rpy="0 0 0"/>
     </joint>
 
     <!-- ================= 底盘主体 ================= -->
@@ -60,7 +61,9 @@
             <collision>
                 <origin xyz="0 0 0" rpy="${pi/2.0} 0 0"/>
                 <geometry>
-                    <cylinder radius="${wheel_radius}" length="${wheel_length}"/>
+                    <!-- A rounded tread contacts at the axle centreline, not either cylinder rim. -->
+                    <xacro:if value="$(arg sim)"><sphere radius="${wheel_radius}"/></xacro:if>
+                    <xacro:unless value="$(arg sim)"><cylinder radius="${wheel_radius}" length="${wheel_length}"/></xacro:unless>
                 </geometry>
             </collision>
             <xacro:cylinder_inertia m="${wheel_mass}" r="${wheel_radius}" l="${wheel_length}"

@@ -19,7 +19,7 @@
 
 - ROS 负责感知、任务、APF + Stanley、编队和记录；STM32 只执行速度与反馈。
 - 8 个活动包：`k7_msgs`、`k7_bringup`、`k7_camera`、`k7_control`、`k7_tasks`、`k7_experiment`、`k7_description`、`k7_sim`；相机用外部 `usb_cam`。`k7_sim` 只在 PC 端做 Gazebo 仿真，车上用 `--packages-skip k7_sim` 排除。
-- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口 `k7_sim/launch/sim.launch.py`，同一套节点与 `robot.yaml`，只换掉 `serial_bridge`，不引入 ros2_control。
+- `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口 `k7_sim/launch/sim.launch.py`，同一套节点与 `robot.yaml`，只换掉 `serial_bridge`，不引入 ros2_control。 三车仿真沿用此入口，`layout:=column|triangle` 选择目标队形，三车统一纵列起步，`start_task:=true` 启动一主两从实时跟踪。
 - `test_mode:=no_perception` 跳过相机、Stanley-only，guard 限速 `test_speed_limit`；无避障，仅封闭空旷场地并保留现场急停。
 - 长任务用 Action，连续量用 topic，授权/停车/记录用 service；`command_guard` 是活动链路唯一 `cmd_vel` 发布者。
 - 一次只跑一种算法：正常模式仅 `apf_stanley`，无感知模式切 Stanley-only。
@@ -33,7 +33,7 @@
 - ESP-NOW 串口/信道/编号/时效在 `espnow_bridge` 段，`device` 用本车 by-id/by-path；固件 `board_config.h` 配角色/编号/信道/主车 STA MAC；Arduino-ESP32 3.3.0，K7 需 python3-serial。
 - 双目标定 `k7_camera/config/{left,right}.yaml`；`calibration_confirmed` 默认 false，确认前不授权运动。
 - STM32 固定安全上限 `STM32F407VET6_src/USER/k7_config.h`，ROS 参数不能突破。
-- 参考路径在 `k7_tasks/ref_path.py`（`ros2 run k7_tasks ref_path`）：`SHAPES` 提供 `spiral`（原点 +x 起步、两圈、内径 1.0 m、外径 2.2 m、500 点）和 `figure8`（8 m × 4 m）；每车按 `formation_path` 跑自己的路径，初始/目标编队见 `INITIAL_FORMATION`/`TARGET_FORMATION`（纵队 0.5/1.0 m → 三角形，后车后退 0.9 m、横向 ±0.5 m），`target_speed` 0.10 m/s。
+- 参考路径在 `k7_tasks/ref_path.py`（`ros2 run k7_tasks ref_path`）：`SHAPES` 提供 `line`（8 m）、`circle`（半径 2 m）、`spiral`（原点 +x 起步、两圈、内径 1.0 m、外径 2.2 m、500 点）和 `figure8`（8 m × 4 m）；独立 FollowPath 模式下每车按 `formation_path` 跑自己的路径，初始/目标编队见 `INITIAL_FORMATION`/`TARGET_FORMATION`（纵队 0.5/1.0 m → 三角形，后车后退 0.9 m、横向 ±0.5 m），默认巡航 0.10 m/s。仿真三车自动任务中，主车接收带共同起点、逐点时间和速度的 FollowPath；从车预载路线几何，从起步起按主车实测位姿与固定车体偏移追踪各自目标。巡航、逐车速度、单轮速度、横向加速度及纵向加减速决定时间表，参数见命令速查。
 - 记录器随 launch 启动但默认不写盘；`record:=true` 或记录服务启停；格式见 `logs/README.md`，分析/记录脚本见 `tools/`。
 
 ## 4. 当前状态与验收边界

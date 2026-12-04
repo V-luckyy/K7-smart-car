@@ -1,44 +1,40 @@
-import csv
-import math
+"""Record odometry at acquisition time and the first active leader reference."""
 import sys
+from pathlib import Path
+
+try:
+    from k7_experiment.odom_csv import OdomCSV, write_reference
+except ModuleNotFoundError:  # SSH runner also works with pre-existing board installs.
+    from odom_csv import OdomCSV, write_reference
 
 import rclpy
+from k7_msgs.msg import ControlReference
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 
 
 class Logger(Node):
-    def __init__(self, name):
+    def __init__(self, car):
         super().__init__('odom_logger')
-        self.f = open('/tmp/odom_%s.csv' % name, 'w', newline='')
-        self.w = csv.writer(self.f)
-        self.w.writerow(['t', 'x', 'y', 'yaw'])
-        self.create_subscription(Odometry, '/%s/odom' % name, self.cb, 10)
-        self.t0 = None
+        self.csv = OdomCSV(Path('/tmp') / f'odom_{car}.csv')
+        self.create_subscription(Odometry, f'/{car}/odom', self.csv.record, 10)
+        if car == 'car1':
+            self.ref = self.create_subscription(ControlReference, '/car1/control/reference', self.reference, 1)
 
-    def cb(self, msg):
-        t = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        if self.t0 is None:
-            self.t0 = t
-        p = msg.pose.pose
-        q = p.orientation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y),
-                         1 - 2 * (q.y * q.y + q.z * q.z))
-        self.w.writerow([round(t - self.t0, 4), round(p.position.x, 4),
-                         round(p.position.y, 4), round(yaw, 4)])
-        self.f.flush()
+    def reference(self, msg):
+        if msg.speed_limit > 0:
+            write_reference(Path('/tmp/reference_car1.csv'), msg)
+            self.destroy_subscription(self.ref)
 
 
-def main():
+if __name__ == '__main__':
     rclpy.init()
     node = Logger(sys.argv[1])
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
-    node.f.close()
-    node.destroy_node()
-    rclpy.try_shutdown()
-
-
-main()
+    finally:
+        node.csv.file.close()
+        node.destroy_node()
+        rclpy.try_shutdown()

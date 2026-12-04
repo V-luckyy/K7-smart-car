@@ -1,0 +1,52 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Global Options:
+    Fixed Frame: fleet
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Cell Size: 0.5
+      Plane Cell Count: 24
+    - Class: rviz_default_plugins/RobotModel
+      Name: car1
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /car1/robot_description
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      TF Prefix: car1
+    - Class: rviz_default_plugins/RobotModel
+      Name: car2
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /car2/robot_description
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      TF Prefix: car2
+    - Class: rviz_default_plugins/RobotModel
+      Name: car3
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /car3/robot_description
+        Durability Policy: Transient Local
+        Reliability Policy: Reliable
+        History Policy: Keep Last
+        Depth: 1
+      TF Prefix: car3
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 9
+      Pitch: 1.1
+      Yaw: 3.1

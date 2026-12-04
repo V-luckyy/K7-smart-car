@@ -156,14 +156,54 @@ python3 src/k7_camera/scripts/stereo_match.py --left "$HOME/calibration_images/l
 
 ## 10. Gazebo 仿真（PC 端，不接车）
 
-本节在 PC 上执行，工作区是本仓库的 `ROS2_src/K7_ros2`。仿真包不上车，构建与装依赖都要排除：
+在装有 ROS 2 Jazzy 与 Gazebo Harmonic 的 PC 上，从仓库的 `ROS2_src/K7_ros2/` 目录构建。车载部署才使用 `--packages-skip k7_sim`。
 
 ```bash
-colcon build --packages-skip k7_sim
-rosdep install --from-paths src --ignore-src -y --skip-keys ros_gz_sim --skip-keys ros_gz_bridge
+source /opt/ros/jazzy/setup.bash
+rosdep install --from-paths src --ignore-src -r -y
+colcon build --symlink-install --packages-up-to k7_sim
+source install/setup.bash
 ```
 
-控制链路与实车相同，只把 `serial_bridge` 换成 Gazebo DiffDrive：
+**三车实时编队**。在同一台 PC 上运行以下一条命令：
+
+```bash
+ros2 launch k7_sim sim.launch.py layout:=column start_task:=true
+```
+
+三车共用 Gazebo 世界和仿真时钟。默认主车走螺线，`car2` 和 `car3` 都通过 ROS 2 订阅 `/car1/fleet/state`，根据主车实际里程计更新各自的参考轨迹。两辆从车均发布第一条参考后才给主车发 `FollowPath`；主车完成后结束跟随任务。任务异常时协调节点会请求停止它已下发的任务。
+
+| 启动参数 | 行为 |
+|---|---|
+| `layout:=column` | 起步即为纵队，两辆从车分别在主车后方 0.5 m、1.0 m |
+| `layout:=triangle` | 纵列起步；从任务开始就追固定三角目标：主车后方 0.9 m、car2 向左 0.5 m、car3 向右 0.5 m |
+| `shape:=line\|circle\|figure8\|spiral` | 主车轨迹：8 m 直线、半径 2 m 整圆、八字或螺旋；起始切线对齐车头 |
+| `car3_start_limit:=false` | 三角编队对照实验：关掉 car3 在主车前 1 m 的额外追赶限速；保留三车共同的前 0.7 s 起步段、规划和轮速约束。默认 true。可加 `contact_sensors:=true` 观察车身、两驱动轮、万向轮及相机的 Gazebo 接触话题（`gz topic -l` 中以 `/contact` 结尾）。 |
+| `cruise_speed:=0.28` | 三车自动仿真的请求巡航速度（m/s，默认 0.10）；主车按编队和轮速约束调速，终点前减速 |
+| `car_speed_limits:=0.55,0.65,0.65` | 依次为主车、左从车、右从车轴心线速上限（m/s）；省略则都取 `test_speed_limit`（仿真默认 0.30） |
+| `sim_wheel_limit:=0.75` | Gazebo 中每个驱动轮的轮缘线速上限（m/s）；省略沿用配置 0.35 |
+| `lateral_accel:=0.14` | 各车规划及指令保护的向心加速度上限（m/s²），默认 0.14 |
+| `plan_accel:=0.18 plan_brake:=0.18` | 主车时间表的沿程加速／制动上限（m/s²），默认均为 0.18 |
+| `truth_topic:=/world/k7_empty/dynamic_pose/info` | 配合 `csv_dir` 记录 Gazebo 世界位姿；绘图方法见 logs/README.md |
+| `start_task:=false` | 仅生成车辆并启动节点，保持 IDLE，供手动发送 Action |
+| `headless:=true rviz:=false` | 关闭 Gazebo GUI 和 RViz |
+| `link_delay_ms:=60 random_seed:=42 csv_dir:=绝对路径` | 三车自动任务加入状态传输延迟及域随机化，记录三车同步时间戳；目录须为新运行目录。[绘图说明](../logs/README.md#多车编队数据分析) |
+
+半径 2 m 圆形路线的[起步限速对照图](formation-start-limit-comparison.png)：在请求巡航 0.50 m/s、三车速度上限 0.55/0.65/0.65 m/s、轮速上限 0.75 m/s、链路延迟 60 ms、种子 42 的两次仿真中，关闭 car3 起步限速后，其峰值位置误差由 110.05 cm 降为 53.48 cm，car2 与 car3 的最小车身外框间隙由 9.06 cm 缩至 2.04 cm。两次均未检测到车间接触。
+
+Gazebo 的暂停键会同时冻结轨迹时间表、任务等待和运动指令的超时计时；点播放后从原进度继续。实车仍按单调时钟检查通信和里程计超时。
+
+**有速度规划的参考轨迹。** 自动编队任务给三车下发同一个未来 ROS 时间戳。三车授权并开始发布零速参考后，协调节点在 `/sim/fleet_start` 广播同一个起步时刻；车端到点才放行。用约 20 Hz 的轮式里程计验收：三车首次越过起步速度阈值的时刻差须在 100 ms 内，提前或超差则停止整队；指定 `csv_dir` 时保存 `departure.json`。主车驱动轴的每个轨迹点写作 $(t,s,x,y,\psi,v)$：相对秒、累计米、平面米坐标、切向航向（rad）和沿程速度（m/s）。首尾速度为零。用已有形状或提供平滑且足够密的有序路径；至少三个连续不同的位置。此处几何路径是主车轴心的轨迹，而 Stanley 跟踪车前控制点的对应轨迹。
+
+自动任务的纵列起点单独用于校验初始摆位。car3 起步时前方还有 car2，主车走过car3 到主车的初始纵距（1 m）之前，三车先按相同的时间基准起步；随后 car3 保持低速前进，按主车进度逐步放开追赶速度；固定目标坐标持续更新。三角任务为追赶预留速度：主车前 2 m 巡航上限为 0.15 m/s，随后按全队弯道限速和纵向加速度继续提速。
+
+规划器沿整条路径按固定队形偏移计算三车轴心和驱动轮各自的速度需求，再取巡航、逐车速度、单轮速度、角速度、向心加速度约束中的最低值。几何约束预留 10% 反馈余量。按纵向加减速限制前后扫描，在相邻点间使用恒加速度；段时长为 $\Delta t=2\Delta s/(v_i+v_{i+1})$。在线速度由计划速度加进度误差修正。转弯半径越小、外侧槽位越远，可用的主车速度通常越低。横向加速度是可调运行预算，实车数值取决于轮胎、支撑三角形、载荷重心及实测抓地力。仿真轮速参数只作用于 Gazebo；实车固件限幅独立。
+
+`FollowPath` 线协议：路径头 `stamp` 是起步时刻，每个 `PoseStamped` 是绝对到达时刻加轴心位姿，并行数组 `speeds` 给出各点速度（长度一致）；空数组保留旧几何路径模式。两端应同时重建 `k7_msgs`。从车可在 `FollowLeader.leader_route` 中预载 fleet 系几何，运行时将预览弯道对齐到最新主车位姿；ESP-NOW 仍仅广播状态，路线由任务发起方预先分发。
+
+在已 source 工作区的另一终端可查看 `ros2 topic echo /car1/fleet/state --once`、`ros2 topic echo /car2/control/reference --once` 或 `ros2 topic echo /car3/odom --once`。RViz 使用共同的 `fleet` 坐标系。仿真使用无感知模式，验证里程计驱动的队形跟踪。
+
+**单车仿真**使用默认 `layout:=single`。控制链路与实车相同，只把 `serial_bridge` 换成 Gazebo DiffDrive：
 
 ```bash
 ros2 launch k7_sim sim.launch.py profile:=manual
@@ -173,7 +213,7 @@ ros2 run tf2_ros tf2_echo odom base_footprint
 ros2 topic echo /control/status --once
 ```
 
-仿真没有 namespace，话题都在根级（`/odom`、`/cmd_vel`），不要按 `car1` 前缀查；`test_mode` 只接受 `no_perception`。手动授权同第 5 节，但时间戳必须走仿真时钟，否则 `stamp_fresh` 立刻判过期：
+单车模式没有 namespace，话题都在根级（`/odom`、`/cmd_vel`），不要按 `car1` 前缀查；`test_mode` 只接受 `no_perception`。手动授权同第 5 节，但时间戳必须走仿真时钟，否则 `stamp_fresh` 立刻判过期：
 
 ```bash
 ros2 topic pub -s -r 20 /teleop/cmd_vel geometry_msgs/msg/TwistStamped \

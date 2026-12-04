@@ -84,6 +84,8 @@ task_manager:
   stop_timeout: 3.0
   standstill_time: 0.3
   standstill_speed: 0.02
+  # Set to the measured start gap for a column spawn; -1 checks the requested slot at startup.
+  column_start_gap: -1.0
   initial_lateral_tolerance: 0.15
   initial_yaw_tolerance: 0.35
   max_path_points: 512

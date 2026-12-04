@@ -1,4 +1,7 @@
 nav_msgs/Path path
+# Optional timed mode: path.header.stamp = epoch, each pose stamp = arrival.
+# Forward speed (m/s) at each knot; empty = geometric path.
+float64[] speeds
 float32 target_speed
 float32 position_tolerance
 float32 yaw_tolerance

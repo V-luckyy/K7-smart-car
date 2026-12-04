@@ -3,8 +3,7 @@
 # 这张表决定了仿真能不能被 K7 控制栈直接驱动。对照关系：
 #   /odom      ← Gazebo DiffDrive 算出来的里程计，替代实车 STM32 固件
 #   /cmd_vel   → Gazebo DiffDrive，command_guard 发的就是 TwistStamped
-#   /clock     → 单向 GZ_TO_ROS。务必不要反向桥接，否则 Gazebo 会改用
-#                /world/<name>/clock，两边时钟对不上，use_sim_time 的节点全部超时
+#   /clock     ← 单向读取 Gazebo 的世界时钟；launch 按 SDF 的 world 名称选择源话题。
 #
 # 这里**没有 /tf**：gz DiffDrive 的 <tf_topic> 发的是 Pose_V，桥成 TFMessage
 # 后 parent frame 会丢（实测 tf2 报 Invalid frame ID "odom"）。
@@ -14,7 +13,7 @@
 # /world/<world>/model/<model>/joint_state），这样桥接配置不用耦合模型名。
 
 - ros_topic_name: "/clock"
-  gz_topic_name: "/clock"
+  gz_topic_name: "/world/k7_empty/clock"
   ros_type_name: "rosgraph_msgs/msg/Clock"
   gz_type_name: "gz.msgs.Clock"
   direction: GZ_TO_ROS

@@ -1,5 +1,4 @@
 import math
-import time
 import uuid
 
 import rclpy
@@ -9,6 +8,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.node import Node
 from rclpy.task import Future
 from diagnostic_msgs.msg import DiagnosticArray
+from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry, Path
 from std_srvs.srv import SetBool, Trigger
@@ -16,13 +16,15 @@ from k7_msgs.msg import ControlReference, FleetState, MotionCommand
 from k7_msgs.srv import SelectSource
 from k7_msgs.action import FollowPath, FollowLeader
 from k7_control.core import finite, project, wrap
-from k7_control.ros_utils import diagnostic, fields, parameters, permission, stamp_fresh, yaw
-from .formation import LeaderTrail
+from k7_control.ros_utils import elapsed_clock, diagnostic, fields, parameters, permission, stamp_fresh, yaw
+from .formation import LeaderTrail, PathWindow, SlotPreview, time_sample
+from rclpy.time import Time
 
 
 class TaskManager(Node):
     def __init__(self):
         super().__init__('task_manager')
+        self.elapsed_now = elapsed_clock(self)
         self.p = parameters(self, dict(profile='trajectory', base_frame='base_link',
             odom_frame='odom', fleet_frame='fleet', publish_fleet=False,
             sensor_timeout=0.4, leader_timeout=0.5, manual_timeout=0.25,
@@ -30,8 +32,11 @@ class TaskManager(Node):
             wheel_limit=0.35, max_path_points=512, max_task_time=1200.0,
             formation_alignment_confirmed=False,
             initial_lateral_tolerance=0.15, initial_yaw_tolerance=0.35,
-            fleet_x=0.0, fleet_y=0.0, fleet_yaw=0.0, gap_gain=0.5))
+            fleet_x=0.0, fleet_y=0.0, fleet_yaw=0.0, gap_gain=0.5,
+            control_point=0.25, fleet_speed_limit=0.30, column_start_gap=-1.0, rear_start_limit=True, synchronized_start=False))
         self.mode = 'IDLE'
+        if self.p['synchronized_start']:
+            self.create_subscription(TimeMsg, '/sim/fleet_start', self.release_start, 1)
         self.action_group = ReentrantCallbackGroup()
         self.token = bytes(16)
         self.session = uuid.uuid4().bytes
@@ -47,7 +52,7 @@ class TaskManager(Node):
         self.guard_time = -math.inf
         self.started = self.last_reference = self.last_feedback = 0.0
         self.last_fleet_odom = None
-        self.pending_path = None
+        self.plan = None
         self.pub = self.create_publisher(ControlReference, 'control/reference', 1)
         self.candidate = (self.create_publisher(MotionCommand, 'control/candidate', 1)
                           if self.p['profile'] == 'manual' else None)
@@ -92,6 +97,21 @@ class TaskManager(Node):
         points = [(p.pose.position.x, p.pose.position.y) for p in path.poses]
         ok = ok and all(finite(*p) for p in points) and all(
             math.dist(a, b) > 1e-6 for a, b in zip(points, points[1:]))
+        if self.p['synchronized_start'] and not request.speeds:
+            return GoalResponse.REJECT
+        if ok and request.speeds:
+            times = [Time.from_msg(p.header.stamp).nanoseconds * 1e-9 for p in path.poses]
+            ok = (all(math.isfinite(yaw(p.pose.orientation)) and
+                      p.header.frame_id in ('',path.header.frame_id) for p in path.poses)
+                  and len(times) == len(request.speeds) and times[0] >= self.get_clock().now().nanoseconds*1e-9
+                  and times[-1]-times[0] <= self.p['max_task_time']
+                  and path.header.stamp == path.poses[0].header.stamp
+                  and request.speeds[0] == request.speeds[-1] == 0
+                  and all(0 <= v <= request.target_speed + 1e-6 for v in request.speeds)
+                  and all(t1 > t0 and math.isclose(.5*(v+w)*(t1-t0), math.dist(a,b),
+                                                    abs_tol=1e-5, rel_tol=1e-5)
+                          for a,b,v,w,t0,t1 in zip(points,points[1:],request.speeds,
+                              request.speeds[1:],times,times[1:])))
         if ok:
             q = path.poses[-1].pose.orientation
             ok = finite(q.x, q.y, q.z, q.w) and abs(sum(v*v for v in (q.x,q.y,q.z,q.w))-1) < 0.01
@@ -108,16 +128,32 @@ class TaskManager(Node):
               0 <= request.gap <= 5.0 and abs(request.lateral_offset) <= 2.0 and
               math.hypot(request.gap, request.lateral_offset) >= 0.3 and
               0 < request.max_speed <= self.p['wheel_limit'])
+        route = request.leader_route
+        if route.poses:
+            pts = [(p.pose.position.x,p.pose.position.y) for p in route.poses]
+            ok = (ok and route.header.frame_id == self.p['fleet_frame']
+                  and 2 <= len(pts) <= self.p['max_path_points'] and all(finite(*p) for p in pts)
+                  and all(math.dist(a,b)>1e-6 for a,b in zip(pts,pts[1:])))
+        if self.p['synchronized_start']:
+            ok = (ok and len(route.poses) >= 2 and route.header.stamp == route.poses[0].header.stamp
+                  and self.get_clock().now().nanoseconds < Time.from_msg(route.header.stamp).nanoseconds
+                  < Time.from_msg(route.poses[1].header.stamp).nanoseconds)
         return GoalResponse.ACCEPT if ok and self.reserve('formation') else GoalResponse.REJECT
+
+    def release_start(self, msg):
+        self.release_ns = Time.from_msg(msg).nanoseconds
 
     def accepted(self, handle):
         self.goal = handle
+        self.release_ns = None
+        route = handle.request.leader_route if isinstance(handle.request, FollowLeader.Goal) else handle.request.path
+        self.epoch_ns = Time.from_msg(route.header.stamp).nanoseconds
         self.completion = Future()
         if self.mode != 'RESERVED':
             handle.execute()
             self.begin_stop(1, 'start canceled')
             return
-        self.started = time.monotonic()
+        self.started = self.elapsed_now()
         self.last_reference = self.last_feedback = 0.0
         self.mode = 'STARTING'
         self.grant_pending = True
@@ -125,11 +161,38 @@ class TaskManager(Node):
         self.grant.add_done_callback(lambda f: self.grant_done(f, 'STARTING'))
         if isinstance(handle.request, FollowLeader.Goal):
             self.trail = LeaderTrail()
+            goal = handle.request
+            self.preview = (SlotPreview([(p.pose.position.x,p.pose.position.y) for p in goal.leader_route.poses],
+                (goal.gap,goal.lateral_offset),
+                self.p['control_point']) if goal.leader_route.poses else None)
+            self.slot_heading = None
+            self.filtered_twist = None
+            if self.p['synchronized_start']:
+                a,b = goal.leader_route.poses[:2]
+                dt = (Time.from_msg(b.header.stamp)-Time.from_msg(a.header.stamp)).nanoseconds*1e-9
+                first_speed = 2.*math.hypot(b.pose.position.x-a.pose.position.x,
+                                            b.pose.position.y-a.pose.position.y)/dt
+                self.launch_accel = first_speed/dt
+                self.launch_crawl = min(.06,goal.max_speed,first_speed)
             self.leader_time = -math.inf
             self.leader_sub = self.create_subscription(FleetState, handle.request.leader_topic,
                                                        self.leader_cb, 1)
         else:
-            self.pending_path = handle.request.path
+            self.plan = None
+            if handle.request.speeds:
+                poses = handle.request.path.poses
+                self.plan = PathWindow([(p.pose.position.x, p.pose.position.y) for p in poses])
+                # The goal describes axle poses. Stanley projects a point ahead of the axle.
+                # Offset the desired poses as well, so a bend does not introduce a heading bias.
+                self.control_poses = []
+                for p in poses:
+                    h = yaw(p.pose.orientation)
+                    q = PoseStamped()
+                    q.pose.position.x = p.pose.position.x + self.p['control_point']*math.cos(h)
+                    q.pose.position.y = p.pose.position.y + self.p['control_point']*math.sin(h)
+                    q.pose.orientation = p.pose.orientation
+                    self.control_poses.append(q)
+                self.times = [Time.from_msg(p.header.stamp).nanoseconds * 1e-9 for p in poses]
         handle.execute()
 
     async def execute(self, handle):
@@ -161,7 +224,7 @@ class TaskManager(Node):
             response.success, response.message = False, 'busy or wrong launch profile'
             return response
         self.mode = 'STARTING_MANUAL'
-        self.started = time.monotonic()
+        self.started = self.elapsed_now()
         self.manual_reply = Future()
         self.grant_pending = True
         self.manual_grant = self.source.call_async(SelectSource.Request(source=1))
@@ -187,7 +250,7 @@ class TaskManager(Node):
             return
         self.token = bytes(result.permission_id.uuid)
         if expected == 'STARTING_MANUAL':
-            self.mode, self.teleop_time = 'MANUAL', time.monotonic()
+            self.mode, self.teleop_time = 'MANUAL', self.elapsed_now()
             self.answer_manual(True, result.reason)
         else:
             self.mode = 'FOLLOW_LEADER' if self.leader_sub else 'FOLLOW_PATH'
@@ -206,7 +269,7 @@ class TaskManager(Node):
         if self.mode == 'STOPPING':
             return
         self.mode = 'STOPPING'
-        self.stop_code, self.stop_reason, self.stop_started = code, reason, time.monotonic()
+        self.stop_code, self.stop_reason, self.stop_started = code, reason, self.elapsed_now()
         self.token = bytes(16)
         self.revoke = self.source.call_async(SelectSource.Request(source=0))
         self.answer_manual(False, reason)
@@ -220,7 +283,7 @@ class TaskManager(Node):
                 not stamp_fresh(self, msg.header.stamp, self.p['sensor_timeout'])):
             self.still_since = None
             return
-        now = time.monotonic()
+        now = self.elapsed_now()
         if now-self.odom_time > self.p['sensor_timeout']:
             self.still_since = None
         self.pose, self.odom, self.odom_time = pose, msg, now
@@ -230,20 +293,20 @@ class TaskManager(Node):
     def guard_cb(self, msg):
         if stamp_fresh(self, msg.header.stamp, 2.5):
             self.guard_token = permission(fields(msg).get('permission', ''))
-            self.guard_time = time.monotonic()
+            self.guard_time = self.elapsed_now()
 
     def teleop_cb(self, msg):
         if (self.mode != 'MANUAL' or msg.header.frame_id != self.p['base_frame'] or
                 not stamp_fresh(self, msg.header.stamp, self.p['manual_timeout']) or
                 not finite(msg.twist.linear.x, msg.twist.angular.z)):
             return
-        self.teleop_time = time.monotonic()
+        self.teleop_time = self.elapsed_now()
         out = MotionCommand(header=msg.header, twist=msg.twist)
         out.permission_id.uuid = list(self.token)
         self.candidate.publish(out)
 
     def leader_cb(self, msg):
-        if self.pose is None or time.monotonic()-self.odom_time > self.p['sensor_timeout']:
+        if self.pose is None or self.elapsed_now()-self.odom_time > self.p['sensor_timeout']:
             return
         if (not stamp_fresh(self, msg.header.stamp, self.p['leader_timeout']) or
                 msg.header.frame_id != self.p['fleet_frame'] or
@@ -257,28 +320,62 @@ class TaskManager(Node):
             return
         # Invert this vehicle's odom-to-fleet transform; namespaces do not align poses.
         c, s = math.cos(self.p['fleet_yaw']), math.sin(self.p['fleet_yaw'])
-        dx, dy = msg.x-self.p['fleet_x'], msg.y-self.p['fleet_y']
+        age = max(0.0, self.get_clock().now().nanoseconds*1e-9
+                  - msg.header.stamp.sec - msg.header.stamp.nanosec*1e-9)
+        # Smooth wheel-derived twist for slot feedforward; the absolute transmitted pose stays live.
+        v, w = msg.linear_speed, msg.angular_speed
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec*1e-9
+        if self.filtered_twist is not None:
+            pv, pw, prev_stamp = self.filtered_twist
+            dt = stamp-prev_stamp
+            if dt <= 0:
+                return
+            alpha = dt/(.16+dt)
+            v, w = pv + alpha*(v-pv), pw + alpha*(w-pw)
+        self.filtered_twist = v, w, stamp
+        turn = w*age
+        mid = msg.yaw + .5*turn
+        dx = msg.x + age*v*math.cos(mid) - self.p['fleet_x']
+        dy = msg.y + age*v*math.sin(mid) - self.p['fleet_y']
+        heading = wrap(msg.yaw+turn-self.p['fleet_yaw'])
         point = (c*dx+s*dy, -s*dx+c*dy)
         goal = self.goal.request
-        slot_forward = msg.linear_speed-msg.angular_speed*goal.lateral_offset
+        gap, lateral = goal.gap, goal.lateral_offset
+        # Differentiate the moving slot (-gap, lateral) in the leader's body frame.
+        slot_forward = v - w*lateral
         if slot_forward < -0.01:
             self.begin_stop(2, 'formation offset requires reverse motion; reduce curvature or offset')
             return
         try:
             if not self.trail.points and self.pose:
-                self.trail.seed(self.pose, point, wrap(msg.yaw-self.p['fleet_yaw']),
-                    bytes(msg.session_id.uuid), self.goal.request.gap,
-                    self.goal.request.lateral_offset, self.p['initial_lateral_tolerance'],
-                    self.p['initial_yaw_tolerance'])
+                self.trail.seed(self.pose, point, heading,
+                    bytes(msg.session_id.uuid), gap,
+                    lateral, self.p['initial_lateral_tolerance'],
+                    self.p['initial_yaw_tolerance'],
+                    self.p['column_start_gap'] if self.p['column_start_gap'] >= 0 else None)
             self.trail.append(point, bytes(msg.session_id.uuid),
-                wrap(msg.yaw-self.p['fleet_yaw']), goal.gap, goal.lateral_offset)
+                heading, gap, lateral)
         except ValueError as exc:
             self.begin_stop(2, str(exc))
             return
-        self.leader_time = time.monotonic()
-        self.leader_speed = math.hypot(slot_forward, msg.angular_speed*goal.gap)
+        self.leader_time = self.elapsed_now()
+        if self.preview:
+            self.preview_reference = self.preview.reference((dx+self.p['fleet_x'],dy+self.p['fleet_y']),
+                point,heading,self.pose[:2],v,goal.max_speed,self.p['gap_gain'],
+                self.p['column_start_gap'] if self.p['rear_start_limit'] else None)
+            return
+        slot_left = -w*gap
+        self.slot_speed = math.hypot(slot_forward, slot_left)
+        if self.slot_speed > .015 or self.slot_heading is None:
+            self.slot_heading = heading + math.atan2(slot_left, slot_forward)
+        self.slot_curvature = w/self.slot_speed if self.slot_speed > .04 else 0.0
+        self.slot_receive_stamp = stamp + age
+
 
     def publish_reference(self, path, speed):
+        if self.p['synchronized_start'] and (
+                self.release_ns != self.epoch_ns or self.get_clock().now().nanoseconds <= self.epoch_ns):
+            speed = 0.
         msg = ControlReference(path=path, speed_limit=float(speed))
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.p['odom_frame']
@@ -286,7 +383,7 @@ class TaskManager(Node):
         self.pub.publish(msg)
 
     def tick(self):
-        now = time.monotonic()
+        now = self.elapsed_now()
         if self.mode.startswith('STARTING') and now-self.started > self.p['stop_timeout']:
             self.begin_stop(2, 'authority grant timeout')
         if self.mode in ('FOLLOW_PATH', 'FOLLOW_LEADER', 'MANUAL'):
@@ -315,8 +412,17 @@ class TaskManager(Node):
 
     def path_tick(self, now):
         goal = self.goal.request
-        path = [(p.pose.position.x, p.pose.position.y) for p in goal.path.poses]
-        _, cte, heading, arc, total = project(path, *self.pose[:2])
+        speed = goal.target_speed
+        if self.plan:
+            path = self.plan.points
+            window, cte = self.plan.locate(self.pose[:2])
+            stamp = self.get_clock().now().nanoseconds * 1e-9
+            _, _, ref_arc, feedforward = time_sample(self.times, goal.speeds, self.plan.arc, stamp)
+            speed = max(0.0, min(self.p['wheel_limit'], self.p['fleet_speed_limit'], feedforward + 1.5*(ref_arc-self.plan.progress)))
+            arc, total = self.plan.progress, self.plan.arc[-1]
+        else:
+            path = [(p.pose.position.x, p.pose.position.y) for p in goal.path.poses]
+            _, cte, _, arc, total = project(path, *self.pose[:2])
         end, prev = path[-1], path[-2]
         tangent = math.atan2(end[1]-prev[1], end[0]-prev[0])
         crossed = ((self.pose[0]-end[0])*math.cos(tangent) +
@@ -326,7 +432,7 @@ class TaskManager(Node):
             math.dist(self.pose[:2], end) <= goal.position_tolerance or
             (crossed and abs(cte) <= goal.position_tolerance))
         heading_error = wrap(yaw(goal.path.poses[-1].pose.orientation)-self.pose[2])
-        if arrived:
+        if arrived and (not self.plan or stamp >= self.times[-1]):
             ok = abs(heading_error) <= goal.yaw_tolerance
             self.begin_stop(0 if ok else 2, 'path complete' if ok else 'end reached outside yaw tolerance')
             return
@@ -334,8 +440,11 @@ class TaskManager(Node):
             self.begin_stop(2, 'path time budget exceeded')
             return
         # Bounded reference lease also prevents a frozen task from driving indefinitely.
-        if now-self.last_reference >= 0.2:
-            self.publish_reference(goal.path, goal.target_speed)
+        if self.p['synchronized_start'] or now-self.last_reference >= (0.05 if self.plan else 0.2):
+            reference = goal.path
+            if self.plan:
+                reference = Path(header=goal.path.header, poses=self.control_poses[window])
+            self.publish_reference(reference, speed)
             self.last_reference = now
         if now-self.last_feedback >= 0.5:
             self.goal.publish_feedback(FollowPath.Feedback(progress=float(arc/max(total, 1e-6)),
@@ -351,32 +460,26 @@ class TaskManager(Node):
         if now-self.leader_time > self.p['leader_timeout']:
             self.begin_stop(2, 'leader timeout')
             return
-        if now-self.last_reference < 0.1:
-            return
-        if len(self.trail.points) < 2:
-            path = Path()
-            path.header.frame_id = self.p['odom_frame']
-            x, y, heading = self.pose
-            for px, py in ((x, y), (x+0.01*math.cos(heading), y+0.01*math.sin(heading))):
-                pose = PoseStamped()
-                pose.pose.position.x, pose.pose.position.y = px, py
-                pose.pose.orientation.w = 1.0
-                path.poses.append(pose)
-            self.publish_reference(path, 0.0)
-            self.last_reference = now
+        if not self.p['synchronized_start'] and now-self.last_reference < 0.1:
             return
         goal = self.goal.request
-        try:
-            points, speed, error = self.trail.reference(self.pose[:2], 0.0,
-                self.leader_speed, goal.max_speed, self.p['gap_gain'])
-        except ValueError:
-            return
+        points, speed, error = self.preview_reference if self.preview else self.trail.moving_reference(
+            self.pose[:2], self.slot_heading, self.slot_speed, goal.max_speed,
+            self.p['gap_gain'], self.slot_curvature,
+            max(0., self.get_clock().now().nanoseconds*1e-9 - self.slot_receive_stamp))
         path = Path()
         path.header.frame_id = self.p['odom_frame']
         for x, y in points:
             p = PoseStamped()
             p.pose.position.x, p.pose.position.y, p.pose.orientation.w = x, y, 1.0
             path.poses.append(p)
+        if self.p['synchronized_start']:
+            elapsed = (self.get_clock().now().nanoseconds-self.epoch_ns)*1e-9
+            crawl = min(self.launch_crawl, max(0.,self.launch_accel*elapsed))
+            if elapsed < .7:
+                speed = crawl
+            elif self.preview.progress < 1.:
+                speed = max(speed,crawl)
         self.publish_reference(path, speed)
         self.last_reference = now
         if now-self.last_feedback >= 0.5:
@@ -404,7 +507,7 @@ class TaskManager(Node):
             return
         if self.odom is None or self.odom.header.stamp == self.last_fleet_odom:
             return
-        if time.monotonic()-self.odom_time > self.p['sensor_timeout']:
+        if self.elapsed_now()-self.odom_time > self.p['sensor_timeout']:
             return
         self.last_fleet_odom = self.odom.header.stamp
         c, s = math.cos(self.p['fleet_yaw']), math.sin(self.p['fleet_yaw'])

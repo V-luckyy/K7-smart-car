@@ -17,6 +17,10 @@
 <robot name="k7_robot" xmlns:xacro="http://www.ros.org/wiki/xacro">
 
     <xacro:arg name="sim" default="false"/>
+    <xacro:arg name="sim_body_mass" default="2.5"/>
+    <xacro:arg name="sim_accel" default="1.0"/>
+    <xacro:arg name="sim_contacts" default="false"/>
+    <xacro:arg name="sim_prefix" default=""/>
 
     <xacro:include filename="k7_common.xacro"/>
     <xacro:include filename="k7_materials.xacro"/>

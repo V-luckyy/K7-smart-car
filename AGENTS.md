@@ -12,7 +12,7 @@
 
 ## 当前入口
 
-- 活动 ROS 工作区：`ROS2_src/K7_ros2/`；统一启动 `src/k7_bringup/launch/robot.launch.py`，统一参数 `src/k7_bringup/config/robot.yaml`。仿真单独入口 `src/k7_sim/launch/sim.launch.py`，共用同一份参数，不替代车辆入口。
+- 活动 ROS 工作区：`ROS2_src/K7_ros2/`；统一启动 `src/k7_bringup/launch/robot.launch.py`，统一参数 `src/k7_bringup/config/robot.yaml`。仿真单独入口 `src/k7_sim/launch/sim.launch.py`，共用同一份参数，不替代车辆入口。 三车仿真沿用此入口，`layout:=column|triangle` 选择目标队形，三车统一纵列起步，`start_task:=true` 启动一主两从实时跟踪。
 - `src/` 只保留当前 8 个自有包（`k7_sim` 只用于 PC 端 Gazebo 仿真，车上构建用 `--packages-skip k7_sim` 排除）；旧算法包、旧 launch 和兼容消息已删除，不在活动工作区归档副本。
 - 固件：`STM32F407VET6_src/USER/WHEELTEC.uvprojx`，当前只验收 `Diff_Car` / ROS-only。
 - ESP-NOW 示例：`ESP32_src/espnow_bridge/`；K7 桥在 `k7_tasks/k7_tasks/espnow_bridge.py`，说明见 `docs/K7_开发架构方案.md` 第 8 节。仍为 8 个活动包（含只用于仿真的 `k7_sim`）和一个统一车辆 launch。

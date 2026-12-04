@@ -1,4 +1,6 @@
 string leader_topic
+# Optional leader axle geometry in fleet frame, for feedforward on live formation runs.
+nav_msgs/Path leader_route
 # Slot in leader body axes: x=-gap, y=lateral_offset (left positive), metres.
 float32 gap
 float32 lateral_offset

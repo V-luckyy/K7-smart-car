@@ -13,4 +13,9 @@ install(PROGRAMS scripts/odom_tf_broadcaster.py
   RENAME odom_tf_broadcaster
 )
 
+install(PROGRAMS scripts/formation_mission.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME formation_mission
+)
+
 ament_package()

@@ -1,6 +1,15 @@
 import math
+import time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rcl_interfaces.msg import ParameterDescriptor
+
+
+def elapsed_clock(node):
+    """Simulation deadlines freeze with /clock; hardware watchdogs use steady time."""
+    if node.get_parameter('use_sim_time').value:
+        clock = node.get_clock()
+        return lambda: clock.now().nanoseconds * 1e-9
+    return time.monotonic
 
 
 def yaw(q):
