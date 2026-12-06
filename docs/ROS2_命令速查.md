@@ -1,6 +1,6 @@
 # K7 常用命令
 
-以下在 K7 的 Bash 执行，假定工作区为 `~/Code/K7_ros2`，车辆 namespace 为 `car1`。2026-10-25 已验证全量构建、无感知单车架空运行、停车与记录；感知、落地循迹和编队待验收。完整定义见 [架构手册](K7_开发架构方案.md)。
+要在 Windows 上看三车编队，直接跳到[第 10 节：WSL2 仿真](#wsl2-sim)。以下实车命令在 K7 的 Bash 执行，假定工作区为 `~/Code/K7_ros2`，车辆 namespace 为 `car1`。2026-10-25 已验证全量构建、无感知单车架空运行、停车与记录；感知、落地循迹和编队待验收。完整定义见 [架构手册](K7_开发架构方案.md)。
 
 ## 1. 环境与构建
 
@@ -156,22 +156,86 @@ python3 src/k7_camera/scripts/stereo_match.py --left "$HOME/calibration_images/l
 
 ## 10. Gazebo 仿真（PC 端，不接车）
 
-在装有 ROS 2 Jazzy 与 Gazebo Harmonic 的 PC 上，从仓库的 `ROS2_src/K7_ros2/` 目录构建。车载部署才使用 `--packages-skip k7_sim`。
+<a id="wsl2-sim"></a>
+
+### 10.1 首次准备：WSL2 或原生 Ubuntu 24.04
+
+**Windows PowerShell**：已有 Ubuntu 24.04 的先运行 `wsl -l -v`，确认该发行版的 VERSION 为 2。首次安装可用管理员 PowerShell 执行 `wsl --install -d Ubuntu-24.04`，按提示重启并创建 Linux 用户。以后用下面的命令进入 Ubuntu：
+
+```powershell
+wsl -d Ubuntu-24.04
+```
+
+**从这里开始都在 Ubuntu 的 Bash 中执行。** 首次使用先按 [ROS 2 Jazzy 官方安装说明](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html) 配置 ROS 软件源并安装 Desktop 与开发工具。Gazebo 使用与 Jazzy 配套的 Harmonic；以下路径在 WSL2 和原生 Ubuntu 上通用。已有仓库可将后文的 `$HOME/K7-smart-car` 换成自己的克隆目录。
 
 ```bash
+sudo apt update
+sudo apt install -y git ros-dev-tools ros-jazzy-ros-gz python3-numpy python3-matplotlib
+# 首次获取项目；已有克隆则跳过这一行
+git clone https://github.com/V-luckyy/K7-smart-car.git "$HOME/K7-smart-car"
+
+cd "$HOME/K7-smart-car/ROS2_src/K7_ros2"
 source /opt/ros/jazzy/setup.bash
-rosdep install --from-paths src --ignore-src -r -y
-colcon build --symlink-install --packages-up-to k7_sim
-source install/setup.bash
+[ -f /etc/ros/rosdep/sources.list.d/20-default.list ] || sudo rosdep init
+rosdep update
+rosdep install --from-paths src --ignore-src --rosdistro jazzy -y
+colcon build --symlink-install --packages-up-to k7_sim --parallel-workers 2
 ```
 
-**三车实时编队**。在同一台 PC 上运行以下一条命令：
+**每开一个仿真终端**，先执行：
 
 ```bash
-ros2 launch k7_sim sim.launch.py layout:=column start_task:=true
+K7_REPO="$HOME/K7-smart-car"
+source /opt/ros/jazzy/setup.bash
+source "$K7_REPO/ROS2_src/K7_ros2/install/setup.bash"
+ros2 pkg prefix k7_sim
 ```
 
-三车共用 Gazebo 世界和仿真时钟。默认主车走螺线，`car2` 和 `car3` 都通过 ROS 2 订阅 `/car1/fleet/state`，根据主车实际里程计更新各自的参考轨迹。两辆从车均发布第一条参考后才给主车发 `FollowPath`；主车完成后结束跟随任务。任务异常时协调节点会请求停止它已下发的任务。
+### 10.2 看三车编队
+
+下面一条命令同时启动三辆车、Gazebo、RViz 和编队任务。从纵列起步，目标为三角队形，主车走八字。直接使用仓库的 launch 时要写 **`start_task:=true`**；默认值是 `false`，只启动车辆和节点。
+
+```bash
+ros2 launch k7_sim sim.launch.py layout:=triangle shape:=figure8 start_task:=true
+```
+
+换圆形路线用 `shape:=circle`，保持纵队用 `layout:=column`。每次只运行一个 launch，切换实验先按 Ctrl+C 退出。WSL2 用 WSLg 显示窗口；若窗口打不开，可在 Windows 运行 `wsl --update`，或在启动命令末尾加 `headless:=true rviz:=false`，照常运行任务并记录数据。参见 [WSLg 图形应用说明](https://learn.microsoft.com/windows/wsl/tutorials/gui-apps)。
+
+### 10.3 复现 car3 限速对照并画图
+
+以下在已加载工作区的同一个 Bash 中执行。用 `LIMIT=false` 关闭 car3 额外的起步追赶限速；第二轮改成 `LIMIT=true`，重新执行整段，其他参数保持一致。每轮自动生成独立目录。默认使用轮式里程计；如果能加载 Harmonic 的 Python 接口，命令还会记录 Gazebo 世界位姿用于画图。
+
+```bash
+LIMIT=false
+mkdir -p "$K7_REPO/logs"
+RUN=$(mktemp -d "$K7_REPO/logs/circle-limit-${LIMIT}-XXXXXX")
+TRUTH=()
+if python3 -c 'from gz.transport13 import Node; from gz.msgs10.pose_v_pb2 import Pose_V' 2>/dev/null; then
+  TRUTH=(truth_topic:=/world/k7_empty/dynamic_pose/info)
+fi
+echo "本轮输出目录：$RUN"
+ros2 launch k7_sim sim.launch.py layout:=triangle shape:=circle start_task:=true \
+  car3_start_limit:="$LIMIT" cruise_speed:=0.50 car_speed_limits:=0.55,0.65,0.65 \
+  sim_wheel_limit:=0.75 link_delay_ms:=60 random_seed:=42 contact_sensors:=true \
+  csv_dir:="$RUN" "${TRUTH[@]}" headless:=true rviz:=false
+```
+
+要边跑边看，将最后一行改为 `headless:=false rviz:=true`。看到 `Leader path complete; stopping followers`、任务节点退出后，在 launch 终端按 Ctrl+C，再在**同一终端**画本轮的三车轨迹、位置误差和速度图：
+
+```bash
+if [ -s "$RUN/world.csv" ] && [ "$(wc -l < "$RUN/world.csv")" -gt 2 ]; then
+  python3 "$K7_REPO/tools/analyze_formation.py" "$RUN" --world
+else
+  python3 "$K7_REPO/tools/analyze_formation.py" "$RUN"
+fi
+ls "$RUN"/*.png
+# 仅 WSL2：用 Windows 文件资源管理器查看图片
+explorer.exe "$(wslpath -w "$RUN")"
+```
+
+带 `world_` 前缀的是 Gazebo 世界位姿分析图；其余使用里程计，不能用里程计轨迹判断是否碰撞。`contact_sensors:=true` 会发布 Gazebo 接触话题，`csv_dir` 本身不保存接触消息。
+
+### 10.4 启动参数与单车调试
 
 | 启动参数 | 行为 |
 |---|---|
