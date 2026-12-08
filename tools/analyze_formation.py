@@ -15,7 +15,7 @@ SRC = ROOT/'ROS2_src/K7_ros2/src'
 sys.path[:0] = [str(SRC/'k7_tasks'), str(SRC/'k7_control')]
 from k7_control.core import project, stanley_projection
 from k7_tasks.formation import LeaderTrail, PathWindow, slot_points, time_sample
-from k7_tasks.ref_path import INITIAL_FORMATION, TARGET_FORMATION, SHAPES
+from k7_tasks.ref_path import INITIAL_FORMATION, SHAPES, target_slots
 
 CARS = tuple(INITIAL_FORMATION)
 COLORS = ('#2467ad', '#c05c14', '#268060')
@@ -78,7 +78,7 @@ def analyze(directory, shape=None, origins=None, start=None, layout='triangle', 
         actual.append(np.column_stack([np.interp(t,a[:,0],a[:,1])-g,
                                        np.interp(t,a[:,0],a[:,2])+l,
                                        np.interp(t,a[:,0],np.unwrap(a[:,3]))]))
-    slots = {'column': INITIAL_FORMATION, 'triangle': TARGET_FORMATION}[layout]
+    slots = meta['slots'] if 'slots' in meta else target_slots(layout)
     elapsed = t-start
     prefix = 'world_' if world else ''
     source = 'Gazebo world' if world else 'wheel odometry'
@@ -180,7 +180,7 @@ def analyze(directory, shape=None, origins=None, start=None, layout='triangle', 
     ax.set(xlabel='Fleet x (m)', ylabel='Fleet y (m)', aspect='equal',
            title='Trajectories and measured formations')
     ax.grid(alpha=.2); ax.legend(ncol=2)
-    fig.suptitle(('Column to triangle' if layout=='triangle' else 'Column formation') + ' · ' + source)
+    fig.suptitle({'triangle':'Column to triangle', 'column':'Column formation', 'ring':'Column to ring'}[layout] + ' · ' + source)
     fig.savefig(directory/(prefix+'formation_trajectory.png'), dpi=160); plt.close(fig)
     if timed:
         fig, ax = plt.subplots(figsize=(10,4), constrained_layout=True)
@@ -252,7 +252,7 @@ if __name__ == '__main__':
     p.add_argument('shape',nargs='?',choices=SHAPES)
     p.add_argument('--origins',nargs=3,type=float,help='clock stamps of first rows of legacy CSVs')
     p.add_argument('--start-stamp',type=float,help='legacy path start, in the same clock')
-    p.add_argument('--layout',choices=['column','triangle'],default='triangle')
+    p.add_argument('--layout',choices=['column','triangle','ring'],default='triangle')
     p.add_argument('--control-point', type=float, default=.25, help='controller_node.control_point in metres')
     p.add_argument('--world', action='store_true', help='use synchronous Gazebo model poses from world.csv')
     a=p.parse_args()

@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>K7 · 车辆实验台</title><link rel="stylesheet" href="panel.css"></head><body>
+<header><div class="bar"><div class="brand"><b>K7</b><h1>实验工作台</h1><span>Fleet Studio</span></div><nav class="tabs" aria-label="工作视图"><button data-view="lab" aria-pressed="true">实验台</button><button data-view="inspect">ROS 巡检</button><button data-view="deploy">部署中心</button></nav><div class="network"><i id="lamp"></i><span id="wifi">正在读取 Wi-Fi</span><button class="brake" type="button" data-halt disabled>全队停车</button><span class="pill" id="phase">未连接</span></div></div></header>
+<main><div class="workspace" id="labView"><aside class="card"><div class="kicker">01 &nbsp; / &nbsp; SETUP</div><h2>任务配置</h2>
+<fieldset id="settings"><legend class="sr">连接前配置</legend>
+<div class="field"><label>实验环境</label><div class="seg" id="mode"><button type="button" data-v="sim" aria-pressed="true">仿真</button><button type="button" data-v="real" aria-pressed="false">实车</button></div></div>
+<div class="field"><label>任务类型</label><div class="seg" id="task"><button type="button" data-v="formation" aria-pressed="true">多车编队</button><button type="button" data-v="track" aria-pressed="false">单车循迹</button></div></div>
+<div id="layoutBox"><label for="layout">目标队形</label><select id="layout"><option value="triangle">三角队形</option><option value="column">纵列队形</option><option value="ring">环形队形（三车均布）</option></select></div>
+<div class="field"><label for="shape">参考轨迹</label><select id="shape"><option value="circle">圆形</option><option value="figure8">八字</option><option value="line">直线</option><option value="spiral">螺线</option><option value="custom">自定义坐标点…</option></select></div>
+<div id="customBox" hidden><label for="points">坐标点 · 每行 x,y（m）</label><textarea id="points" rows="4" spellcheck="false">0,0
+0.5,0
+1,0.2</textarea></div>
+<div class="field"><label for="algorithm">循迹算法</label><select id="algorithm"></select></div>
+<div class="switches"><label class="toggle"><span>视觉画面</span><input id="vision" type="checkbox" role="switch" checked></label><label class="toggle"><span>双目避障</span><input id="avoid" type="checkbox" role="switch"></label></div>
+<p id="capability" class="hint"></p>
+<details id="networkBox"><summary>车辆连接地址</summary><p class="hint">仅修改面板的连接目标。</p><div id="ips"></div></details>
+</fieldset>
+<div class="actions"><button id="connect" class="primary">连接仿真</button><button id="start" class="primary" hidden>开始任务</button><button id="stop" class="secondary" hidden>停止并断开</button></div>
+<div id="msg" role="status" class="hint">选择任务后连接。</div></aside>
+<section class="card scene"><div class="cap"><div><div class="kicker">02 &nbsp; / &nbsp; LIVE VIEW</div><h2 id="sceneTitle">仿真现场</h2></div><select id="car" aria-label="选择画面车辆"><option>car1</option><option>car2</option><option>car3</option></select></div>
+<div class="tabs" role="group" aria-label="画面来源"><button data-feed="overview">仿真俯视</button><button data-feed="rgb">车载相机</button><button data-feed="depth">双目深度</button></div>
+<div class="screen"><img id="frame" alt="当前实时画面" hidden><div id="emptyFrame"><div class="lens">⌖</div><strong id="emptyTitle">等待 Gazebo 画面</strong><span>连接后显示实时传感器数据</span></div><span class="osd" id="osd">GAZEBO / OVERVIEW</span></div></section>
+<section class="card odometry"><div class="cap"><div><div class="kicker">03 &nbsp; / &nbsp; ODOMETRY</div><label class="sr" for="chartMode">图表</label><select id="chartMode"><option value="path">轨迹对照</option><option value="error">实时误差</option></select></div><div class="legend"><span class="dash">主车参考</span><span class="c1">1 号</span><span class="c2">2 号</span><span class="c3">3 号</span></div></div><canvas id="plot" aria-label="编码器里程计实测轨迹与主车参考轨迹"></canvas><p class="hint" id="coordinates">等比例坐标 · 米</p></section>
+<section class="card fleet"><div class="kicker">04 &nbsp; / &nbsp; TELEMETRY</div><h2>车辆状态</h2><div id="cards"></div></section>
+<section class="card tuning" aria-labelledby="tuningTitle"><div class="kicker">05 &nbsp; / &nbsp; PARAMETERS</div><h2 id="tuningTitle">实验参数</h2>
+<div class="tune-menus"><button type="button" class="param-launch" data-dialog="tuneDialog" aria-haspopup="dialog">轨迹、队形与控制参数</button>
+<button type="button" class="param-launch" id="effectsBox" data-dialog="effectsDialog" aria-haspopup="dialog">仿真延迟与扰动</button></div></section></div>
+<section class="card console" id="inspectView" hidden><div class="cap"><div><small>ROS / GRAPH</small><h2>ROS 巡检</h2></div><div><select id="inspectCar" aria-label="巡检车辆"><option>car1</option><option>car2</option><option>car3</option></select> <button class="secondary" id="refreshGraph">刷新</button></div></div>
+<p class="hint" id="scope"></p><p role="status" id="graphNote"></p><div id="graphData"></div></section>
+<section class="card console" id="deployView" hidden><small>WORKSPACE / RELEASE</small><h2>部署中心</h2><p class="hint">从当前工作区打包源码。所选车辆全部编译通过，再启用同一版本。</p>
+<p id="sourcePath"></p><p class="hint" id="sourceHash"></p><div id="deployTargets"></div><p><button class="primary" id="deployRun">部署并编译</button></p><p id="deployPhase" role="status"></p><div id="deployLog"></div></section></main>
+<dialog id="tuneDialog" class="param-dialog" aria-labelledby="tuneTitle">
+<form method="dialog"><h2 id="tuneTitle">轨迹、队形与控制参数</h2><button class="brake" type="button" data-halt disabled>全队停车</button><button class="secondary" autofocus>完成</button></form>
+<div class="param-body"><fieldset id="parameterSettings"><div id="tuneGroups"></div><div id="pluginFields"></div>
+<button class="reset-tune" id="resetTune" type="button">恢复默认参数</button></fieldset></div></dialog>
+<dialog id="effectsDialog" class="param-dialog" aria-labelledby="effectsTitle">
+<form method="dialog"><h2 id="effectsTitle">仿真延迟与扰动</h2><button class="brake" type="button" data-halt disabled>全队停车</button><button class="secondary" autofocus>完成</button></form>
+<div class="param-body"><fieldset id="effectSettings"><p class="hint">关闭的项目不注入扰动。通信设置作用于主车广播，动力学按车采样。</p><div id="effectGroups"></div></fieldset></div></dialog>
+<dialog id="confirm"><h2>开始实车实验？</h2><p>确认车辆摆位、实验区域和现场急停已就绪。</p><p id="summary"></p><form method="dialog"><button class="brake" type="button" data-halt disabled>全队停车</button><button value="cancel" class="secondary">取消</button><button value="yes" class="primary">确认起步</button></form></dialog>
+<script src="panel.js"></script><script src="operations.js"></script></body></html>

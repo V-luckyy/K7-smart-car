@@ -8,6 +8,7 @@ RK3576 / Ubuntu 24.04 / ROS 2 Jazzy + STM32F407 两轮差速底盘。正常模�
 
 | 要查什么 | 入口 |
 |---|---|
+| 本地浏览器实验面板（Windows / Ubuntu） | [启动与操作](docs/ROS2_命令速查.md#k7-panel) · `tools/panel/start.sh` | · [部署、巡检、全队停车与算法接入](docs/K7_面板与算法接入.md)
 | 当前事实、约定与索引 | [CLAUDE.md](CLAUDE.md) |
 | 包、节点、话题、服务、Action、ESP-NOW、负载 | [架构手册](docs/K7_开发架构方案.md) |
 | 节点话题、控制时序、服务、Action 与字段样例 | [交互架构图](docs/k7-architecture.html) |

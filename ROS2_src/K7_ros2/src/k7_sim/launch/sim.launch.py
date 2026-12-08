@@ -21,8 +21,6 @@ def build(context):
     profile, algorithm = arg('profile'), arg('algorithm')
     if profile not in ('manual', 'trajectory', 'formation'):
         raise ValueError('profile must be manual, trajectory or formation')
-    if algorithm != 'apf_stanley':
-        raise ValueError('algorithm must be apf_stanley; other algorithms are not implemented')
     if arg('test_mode') != 'no_perception':
         raise ValueError('simulation runs test_mode:=no_perception only; the gz camera is monocular '
                          'and stereo_obstacles needs one side-by-side frame')
@@ -37,7 +35,7 @@ def build(context):
     rear_limit = arg('car3_start_limit') == 'true'
     start_task = arg('start_task').lower() == 'true'
     if start_task and not fleet:
-        raise ValueError('start_task requires layout:=column or triangle')
+        raise ValueError('start_task requires layout:=column, triangle or ring')
     sim_share = get_package_share_directory('k7_sim')
     description_share = get_package_share_directory('k7_description')
     # 封闭场地无遮挡，放宽 guard 限速；实车配置仍是 0.05
@@ -57,6 +55,21 @@ def build(context):
     delay = float(arg('link_delay_ms'))
     if not 0 <= delay <= 200:
         raise ValueError('link_delay_ms must be in [0, 200]')
+    geometry = {k: float(arg(k)) for k in ('circle_radius','triangle_gap','triangle_half_width','column_spacing','ring_radius')}
+    if not (0 < geometry['circle_radius'] and math.isfinite(geometry['circle_radius']) and
+            .3 <= geometry['triangle_gap'] <= 5 and .15 <= geometry['triangle_half_width'] <= 2 and
+            .3 <= geometry['ring_radius'] <= 2.3 and .3 <= geometry['column_spacing'] <= 2.5):
+        raise ValueError('invalid circle radius or formation dimensions')
+    # An omitted override preserves the original random_seed CLI behaviour.
+    def spread(key, legacy):
+        value = arg(key)
+        return float(value) if value else (legacy if seed >= 0 else 0.)
+    mass_pct, accel_pct = spread('mass_pct',10.), spread('accel_pct',20.)
+    link = dict(link_jitter_ms=float(arg('link_jitter_ms')), loss_pct=float(arg('loss_pct')),
+                xy_noise_std_m=spread('xy_noise_std_m',.0005))
+    if not (0 <= mass_pct < 100 and 0 <= accel_pct < 100 and 0 <= link['loss_pct'] <= 100 and
+            0 <= link['link_jitter_ms'] <= 200 and 0 <= link['xy_noise_std_m'] <= 1):
+        raise ValueError('invalid simulation disturbance range')
     rng = random.Random(seed)
     dynamics = {}
     nodes = []
@@ -83,14 +96,21 @@ def build(context):
 
     # Spawn and odom alignment describe the initial column, even for a triangle goal.
     for car, (gap, lateral) in slots.items():
+        role='leader' if car in ('','car1') else 'follower'
+        alg=config.get('panel_controllers',{}).get(role,{})
+        selected=alg.get('id',algorithm)
+        if selected=='auto': selected='stanley'
+        overrides=alg.get('params',{})
+        from k7_control.plugins import catalog
+        control_point=0. if catalog()[selected]['reference_point']=='axle' else overrides.get('control_point',config['controller_node']['control_point'])
         speed_limit = limits[car or 'car1']
         prefix = car + '/' if car else ''
         base, odom = prefix + 'base_link', prefix + 'odom'
         vehicle_profile = profile
         if fleet:
             vehicle_profile = 'trajectory' if car == 'car1' else 'formation'
-        mass = round(rng.uniform(2.25, 2.75), 4) if seed >= 0 else 2.5
-        accel = round(rng.uniform(0.8, 1.2), 4) if seed >= 0 else 1.0
+        mass = round(rng.uniform(2.5*(1-mass_pct/100), 2.5*(1+mass_pct/100)), 4) if mass_pct else 2.5
+        accel = round(rng.uniform(1-accel_pct/100, 1+accel_pct/100), 4) if accel_pct else 1.0
         dynamics[car] = dict(body_mass_kg=mass, accel_limit_m_s2=accel)
         robot = ParameterValue(Command(['xacro ', os.path.join(description_share, 'urdf',
             'k7_robot.urdf.xacro'), f" sim_contacts:={arg('contact_sensors')}", f' sim:=true sim_body_mass:={mass} sim_accel:={accel}', ' sim_prefix:=' + prefix if car else '']),
@@ -103,14 +123,14 @@ def build(context):
                        '-x', str(-gap), '-y', str(lateral), '-z', arg('spawn_z')]))
         nodes.append(Node(package='k7_sim', executable='odom_tf_broadcaster', namespace=car,
                           parameters=[{'use_sim_time': True}], output='screen'))
-        alignment = {}
+        alignment = dict(control_point=control_point)
         if fleet:
             alignment = dict(formation_alignment_confirmed=True, fleet_frame='fleet', synchronized_start=start_task,
                              fleet_x=-gap, fleet_y=lateral, fleet_yaw=0.0)
             if car == 'car1' and start_task:
-                alignment.update(fleet_speed_limit=speed_limit, control_point=config['controller_node']['control_point'])
+                alignment.update(fleet_speed_limit=speed_limit, control_point=control_point)
             if car != 'car1':
-                alignment.update(gap_gain=2.0, column_start_gap=gap, control_point=config['controller_node']['control_point'])
+                alignment.update(gap_gain=2.0, column_start_gap=gap, control_point=control_point)
             if car == 'car3':
                 alignment['rear_start_limit'] = rear_limit
             nodes.append(Node(package='tf2_ros', executable='static_transform_publisher',
@@ -122,12 +142,12 @@ def build(context):
         node(car, 'k7_tasks', 'task_manager', dict(profile=vehicle_profile, base_frame=base,
              odom_frame=odom, publish_fleet=(car == 'car1'), **alignment), ('wheel_limit', 'sensor_timeout'))
         if vehicle_profile != 'manual':
-            node(car, 'k7_control', 'controller_node', dict(algorithm=algorithm, base_frame=base,
+            node(car, 'k7_control', 'controller_node', dict(**overrides, algorithm=selected, base_frame=base,
                  odom_frame=odom, no_perception_test=True, test_speed_limit=speed_limit),
                  ('track', 'wheel_limit', 'sensor_timeout', 'stop_distance'))
         node(car, 'k7_experiment', 'experiment_recorder', dict(enabled=arg('record').lower() == 'true',
              config_file=config_file, config_sha256=hashlib.sha256(config_bytes).hexdigest(),
-             profile=vehicle_profile, algorithm=algorithm, test_mode=arg('test_mode')))
+             profile=vehicle_profile, algorithm=selected, test_mode=arg('test_mode')))
 
     bridge_file = os.path.join(sim_share, 'config', 'gazebo_bridge.yaml')
     with open(bridge_file) as stream:
@@ -158,10 +178,10 @@ def build(context):
         nodes.append(Node(package='rviz2', executable='rviz2', arguments=['-d', rviz],
                           parameters=[{'use_sim_time': True}], output='screen'))
     if start_task:
-        nodes.append(Node(package='k7_sim', executable='formation_mission', parameters=[
-            {'car3_start_limit': rear_limit, 'layout': layout, 'shape': arg('shape'), 'cruise_speed': cruise, 'use_sim_time': True,
+        nodes.append(Node(package='k7_sim', executable='formation_mission', respawn=arg('wait_for_start')=='true' and not arg('csv_dir'), respawn_delay=0.5, parameters=[
+            {'route_file': ParameterValue(arg('route_file'),value_type=str), 'wait_for_start': arg('wait_for_start') == 'true', 'car3_start_limit': rear_limit, 'layout': layout, 'shape': arg('shape'), 'cruise_speed': cruise, 'use_sim_time': True,
              'car_limits': values, 'wheel_limit': common['wheel_limit'], 'track': common['track'],
-             'yaw_limit': config['command_guard']['max_angular'], **planning, 'link_delay_ms': delay, 'seed': seed, 'dynamics': json.dumps(dynamics),
+             'yaw_limit': config['command_guard']['max_angular'], **planning, **geometry, **link, 'link_delay_ms': delay, 'seed': seed, 'dynamics': json.dumps(dynamics),
              'truth_topic': ParameterValue(arg('truth_topic'), value_type=str),
              'csv_dir': ParameterValue(arg('csv_dir'), value_type=str)}], output='screen'))
     return nodes
@@ -170,11 +190,13 @@ def build(context):
 def generate_launch_description():
     default_config = os.path.join(get_package_share_directory('k7_bringup'), 'config', 'robot.yaml')
     default_world = os.path.join(get_package_share_directory('k7_sim'), 'worlds', 'k7_empty.sdf')
-    arguments = dict(profile='trajectory', algorithm='apf_stanley', config=default_config,
+    arguments = dict(profile='trajectory', algorithm='auto', config=default_config,
                      world=default_world, test_mode='no_perception', test_speed_limit='0.3',
                      spawn_z='0.01', headless='false', rviz='true', record='false')
-    choices = {'layout': ['single', 'column', 'triangle'], 'shape': list(SHAPES), 'car3_start_limit': ['true','false'], 'contact_sensors': ['true','false']}
-    arguments.update(contact_sensors='false', car3_start_limit='true', car_speed_limits='', sim_wheel_limit='', lateral_accel='0.14', plan_accel='0.18', plan_brake='0.18', truth_topic='', cruise_speed='0.10', csv_dir='', link_delay_ms='0', random_seed='-1', layout='single', shape='spiral', start_task='false')
+    choices = {'layout': ['single', 'column', 'triangle', 'ring'], 'shape': list(SHAPES), 'car3_start_limit': ['true','false'], 'contact_sensors': ['true','false']}
+    arguments.update(ring_radius='0.6', circle_radius='2.0', triangle_gap='0.9', triangle_half_width='0.5', column_spacing='0.5',
+                     link_jitter_ms='0', loss_pct='0', xy_noise_std_m='', mass_pct='', accel_pct='')
+    arguments.update(route_file='', wait_for_start='false', contact_sensors='false', car3_start_limit='true', car_speed_limits='', sim_wheel_limit='', lateral_accel='0.14', plan_accel='0.18', plan_brake='0.18', truth_topic='', cruise_speed='0.10', csv_dir='', link_delay_ms='0', random_seed='-1', layout='single', shape='spiral', start_task='false')
     declared = [DeclareLaunchArgument(key, default_value=value, choices=choices.get(key))
                 for key, value in arguments.items()]
     return LaunchDescription(declared + [OpaqueFunction(function=build)])

@@ -22,7 +22,7 @@
 - `robot.launch.py` 是唯一车辆入口，profile 为 `manual / trajectory / formation`，启动后 IDLE、不自动行驶。仿真入口 `k7_sim/launch/sim.launch.py`，同一套节点与 `robot.yaml`，只换掉 `serial_bridge`，不引入 ros2_control。 三车仿真沿用此入口，`layout:=column|triangle` 选择目标队形，三车统一纵列起步，`start_task:=true` 启动一主两从实时跟踪。
 - `test_mode:=no_perception` 跳过相机、Stanley-only，guard 限速 `test_speed_limit`；无避障，仅封闭空旷场地并保留现场急停。
 - 长任务用 Action，连续量用 topic，授权/停车/记录用 service；`command_guard` 是活动链路唯一 `cmd_vel` 发布者。
-- 一次只跑一种算法：正常模式仅 `apf_stanley`，无感知模式切 Stanley-only。
+- 每车只运行选定的控制插件；内置 Stanley / APF + Stanley，面板支持主从分别选择。
 - 仅支持前进，禁止倒车和原地旋转；未知/失效双目不当作自由空间；软件 hold 不是硬件急停。
 - 编队只交换紧凑 `FleetState`，每车独立避障；需确认 odom→fleet 初始变换并同步时钟，无全局定位/漂移修正/自动重定位。
 - 可选 ESP-NOW 一主两从：`ESP32_src/espnow_bridge/` 固件 + `k7_tasks/espnow_bridge` USB/ROS 桥，96 字节协议、≤10 Hz；`espnow_role` + `vehicle_id` 启用，默认 off。详见架构手册第 8 节。
@@ -48,6 +48,7 @@
 
 | 内容 | 入口 |
 |---|---|
+| 本地浏览器实验面板（Windows / Ubuntu） | [启动与操作](docs/ROS2_命令速查.md#k7-panel) · `tools/panel/start.sh` | · [部署、巡检、全队停车与算法接入](docs/K7_面板与算法接入.md)
 | 包、节点、接口、负载、扩展约束 | [架构手册](docs/K7_开发架构方案.md) |
 | 安装、标定、STM32、验收 | [上手指南](docs/K7_上手操作指南.md) |
 | 启动、路径、遥控、停车、日志、排错 | [命令速查](docs/ROS2_命令速查.md) |

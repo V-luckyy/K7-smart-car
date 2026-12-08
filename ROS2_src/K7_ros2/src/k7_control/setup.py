@@ -1,6 +1,6 @@
-from setuptools import setup
+from setuptools import setup, find_packages
 
-setup(name='k7_control', version='0.2.0', packages=['k7_control'],
+setup(name='k7_control', version='0.2.0', packages=find_packages(), package_data={'': ['manifest.json']},
       data_files=[('share/ament_index/resource_index/packages', ['resource/k7_control']),
                   ('share/k7_control', ['package.xml'])],
       install_requires=['setuptools'], zip_safe=True, maintainer='k7',

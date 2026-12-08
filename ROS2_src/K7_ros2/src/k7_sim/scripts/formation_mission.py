@@ -21,7 +21,7 @@ from k7_msgs.msg import ControlReference, FleetState
 from k7_experiment.odom_csv import OdomCSV
 from k7_control.ros_utils import elapsed_clock, yaw
 from k7_tasks.formation import FormationPlan
-from k7_tasks.ref_path import INITIAL_FORMATION, TARGET_FORMATION, make_path_goal
+from k7_tasks.ref_path import INITIAL_FORMATION, target_slots, route_goal, schedule
 
 
 class Mission(Node):
@@ -29,7 +29,11 @@ class Mission(Node):
         super().__init__('formation_mission')
         self.elapsed_now = elapsed_clock(self)
         layout = self.declare_parameter('layout', 'column').value
-        self.slots = {'column': INITIAL_FORMATION, 'triangle': TARGET_FORMATION}[layout]
+        dimensions = {k:self.declare_parameter(k,v).value for k,v in
+                      [('column_spacing',.5),('triangle_gap',.9),('triangle_half_width',.5),('ring_radius',.6)]}
+        self.slots = target_slots(layout, **dimensions)
+        self.radius = self.declare_parameter('circle_radius',2.).value
+        self.route_file=self.declare_parameter('route_file','').value
         self.shape = self.declare_parameter('shape', 'spiral').value
         self.cruise = self.declare_parameter('cruise_speed', 0.10).value
         limits = self.declare_parameter('car_limits', [.30]*3).value
@@ -41,13 +45,15 @@ class Mission(Node):
         seed = self.declare_parameter('seed', -1).value
         self.rng = random.Random(seed)
         self.leader_topic = '/car1/fleet/state'
-        if self.delay or seed >= 0:
+        self.jitter = self.declare_parameter('link_jitter_ms',0.).value
+        self.loss = self.declare_parameter('loss_pct',0.).value
+        self.noise = self.declare_parameter('xy_noise_std_m',.0005 if seed >= 0 else 0.).value
+        if any((self.delay,self.jitter,self.loss,self.noise)):
             self.link = self.create_publisher(FleetState, '/sim/leader_state', 1)
             self.queue = deque()
             self.create_subscription(FleetState, self.leader_topic, self.receive_packet, 10)
             self.create_timer(0.005, self.deliver_packets)
             self.leader_topic = '/sim/leader_state'
-        self.noise = 0.0005 if seed >= 0 else 0.0  # transmitted x/y standard deviation, metres
         directory = self.declare_parameter('csv_dir', '').value
         self.directory = Path(directory).expanduser() if directory else None
         self.truth_file = None
@@ -61,7 +67,7 @@ class Mission(Node):
             self.directory.mkdir(parents=True, exist_ok=True)
             # Exclusive creation keeps separate runs from mixing timestamps.
             self.meta = dict(layout=layout, shape=self.shape, cruise_speed=self.cruise, target_policy="fixed_leader_offset", car_limits=self.limits, car3_start_limit=rear_limit, **self.planning,
-                             link_delay_ms=self.delay, seed=seed, dynamics=dynamics, xy_noise_std_m=self.noise)
+                             slots=self.slots, circle_radius=self.radius, link_jitter_ms=self.jitter, loss_pct=self.loss, link_delay_ms=self.delay, seed=seed, dynamics=dynamics, xy_noise_std_m=self.noise)
             with (self.directory/'mission.json').open('x') as f:
                 json.dump(self.meta, f, indent=2)
             if truth_topic:
@@ -76,6 +82,8 @@ class Mission(Node):
                 self.truth_time = -1.0
                 if not self.transport.subscribe(Pose_V, truth_topic, self.record_world):
                     raise RuntimeError(f'cannot subscribe to Gazebo topic {truth_topic}')
+        self.wait_for_start = self.declare_parameter('wait_for_start', False).value
+        self.released = False
         self.action_clients = {}
         self.stops = {}
         self.ready_topics = set()
@@ -111,10 +119,14 @@ class Mission(Node):
             self.truth.writerow(row)
 
     def receive_packet(self, msg):
+        if self.loss and self.rng.random()*100 < self.loss:
+            return
         if self.noise:
             msg.x += self.rng.gauss(0, self.noise)
             msg.y += self.rng.gauss(0, self.noise)
-        self.queue.append((self.get_clock().now().nanoseconds + int(self.delay * 1e6), msg))
+        delay = max(0., self.delay + self.rng.uniform(-self.jitter,self.jitter)) if self.jitter else self.delay
+        # Preserve send order. Timestamps remain those of the original leader state.
+        self.queue.append((self.get_clock().now().nanoseconds + int(delay * 1e6), msg))
 
     def deliver_packets(self):
         now = self.get_clock().now().nanoseconds
@@ -162,20 +174,22 @@ class Mission(Node):
                   all(c.server_is_ready() for c in self.action_clients.values()) and
                   all(c.service_is_ready() for c in self.stops.values()),
                   'three cars and leader odometry', 90)
-        goal = make_path_goal('car1', self.shape, align_start=True, speed=self.cruise)
-        poses = goal.path.poses
-        plan = FormationPlan([(p.pose.position.x,p.pose.position.y) for p in poses], self.cruise,
-            self.slots, self.limits, self.planning['wheel_limit'],
-            self.planning['track'], self.planning['lateral_accel'], self.planning['plan_accel'],
-            self.planning['plan_brake'], self.planning['yaw_limit'],
-            acquisition_distance=2.*INITIAL_FORMATION['car3'][0] if self.slots != INITIAL_FORMATION else 0.)
-        epoch = self.get_clock().now().nanoseconds + 4_000_000_000
-        goal.speeds = plan.speeds
-        for pose, t, h in zip(poses, plan.times, plan.yaws):
-            pose.pose.orientation.z, pose.pose.orientation.w = math.sin(h/2), math.cos(h/2)
-            pose.header.stamp = Time(nanoseconds=epoch + round(t*1e9)).to_msg()
-            pose.header.frame_id = goal.path.header.frame_id
-        goal.path.header.stamp = poses[0].header.stamp
+        if self.wait_for_start:
+            def release(_request, response):
+                self.released = True
+                response.success, response.message = True, 'accepted'
+                return response
+            gate = self.create_service(Trigger, '/sim/start_mission', release)
+            while rclpy.ok() and not self.released:
+                rclpy.spin_once(self, timeout_sec=0.2)
+            self.destroy_service(gate)
+        points=json.loads(Path(self.route_file).read_text()) if self.route_file else None
+        goal=route_goal('car1',self.shape,self.cruise,self.radius,points)
+        poses=goal.path.poses
+        epoch=self.get_clock().now().nanoseconds+4_000_000_000
+        plan=schedule(goal,epoch,self.slots,self.limits,self.planning['wheel_limit'],self.planning['track'],
+                      self.planning['lateral_accel'],self.planning['plan_accel'],self.planning['plan_brake'],
+                      self.planning['yaw_limit'],2.*INITIAL_FORMATION['car3'][0] if self.slots!=INITIAL_FORMATION else 0.)
         if self.directory:
             with (self.directory/'reference_car1.csv').open('x', newline='') as f:
                 w = csv.writer(f)

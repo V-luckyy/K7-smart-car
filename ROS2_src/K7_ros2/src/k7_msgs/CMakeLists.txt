@@ -15,6 +15,7 @@ find_package(action_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/FleetState.msg"
+  "msg/AcceptedTrajectory.msg"
   "msg/ControlReference.msg"
   "msg/MotionCommand.msg"
   "srv/SelectSource.srv"

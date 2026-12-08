@@ -1,0 +1,52 @@
+{
+  "label": "Stanley",
+  "version": "1.0",
+  "entry": "Tracker",
+  "dependencies": [],
+  "environments": [
+    "real",
+    "sim"
+  ],
+  "roles": [
+    "leader",
+    "follower"
+  ],
+  "inputs": [
+    "odom"
+  ],
+  "reference_point": "forward",
+  "parameters": {
+    "stanley_gain": {
+      "type": "number",
+      "label": "横向误差增益",
+      "unit": "s⁻¹",
+      "min": 0,
+      "max": 12,
+      "default": 1
+    },
+    "soft_speed": {
+      "type": "number",
+      "label": "低速软化速度",
+      "unit": "m/s",
+      "min": 0.01,
+      "max": 2,
+      "default": 0.1
+    },
+    "control_point": {
+      "type": "number",
+      "label": "控制点距驱动轴",
+      "unit": "m",
+      "min": 0.03,
+      "max": 1,
+      "default": 0.25
+    },
+    "max_steer": {
+      "type": "number",
+      "label": "最大等效转角",
+      "unit": "rad",
+      "min": 0.05,
+      "max": 1.45,
+      "default": 0.8
+    }
+  }
+}

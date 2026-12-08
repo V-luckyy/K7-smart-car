@@ -18,13 +18,12 @@ def build(context):
     test_mode = arg('test_mode')
     if profile not in ('manual', 'trajectory', 'formation'):
         raise ValueError('profile must be manual, trajectory or formation')
-    if algorithm != 'apf_stanley':
-        raise ValueError('algorithm must be apf_stanley; other algorithms are not implemented')
     if test_mode not in ('none', 'no_perception'):
         raise ValueError('test_mode must be none or no_perception')
     if test_mode == 'no_perception' and profile not in ('trajectory', 'formation'):
         raise ValueError('no_perception test mode supports trajectory and formation profiles only')
     no_perception_test = test_mode == 'no_perception'
+    if algorithm=='auto': algorithm='stanley' if no_perception_test else 'apf_stanley'
     config_file = os.path.abspath(arg('config'))
     with open(config_file, 'rb') as stream:
         config_bytes = stream.read()
@@ -43,12 +42,13 @@ def build(context):
 
     node('k7_bringup', 'serial_bridge', dict(base_frame=base, odom_frame=odom, imu_frame=prefix+'gyro_link'),
          remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')])
-    if not no_perception_test:
+    if not no_perception_test or arg('camera_preview') == 'true':
         # Capture/decode and matching are the only high-bandwidth processes. No splitter or cloud.
         camera = dict(config['usb_cam'])
         nodes.append(Node(package='usb_cam', executable='usb_cam_node_exe', name='usb_cam',
             namespace=namespace, parameters=[camera],
             remappings=[('image_raw', 'camera/image_raw'), ('camera_info', 'camera/camera_info')], output='screen'))
+    if not no_perception_test:
         node('k7_camera', 'stereo_obstacles', dict(base_frame=base, optical_frame=prefix+'camera_left_optical_frame'),
              ('sensor_timeout',))
     node('k7_control', 'command_guard', dict(base_frame=base, odom_frame=odom,
@@ -70,8 +70,8 @@ def build(context):
 
 def generate_launch_description():
     default = os.path.join(get_package_share_directory('k7_bringup'), 'config', 'robot.yaml')
-    arguments = dict(profile='trajectory', algorithm='apf_stanley', namespace='car1',
+    arguments = dict(profile='trajectory', algorithm='auto', namespace='car1',
                      config=default, publish_fleet='false', record='false', test_mode='none',
-                     espnow_role='off', vehicle_id='1')
+                     espnow_role='off', vehicle_id='1', camera_preview='false')
     return LaunchDescription([DeclareLaunchArgument(key, default_value=value) for key, value in arguments.items()]
                              + [OpaqueFunction(function=build)])

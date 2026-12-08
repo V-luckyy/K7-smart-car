@@ -18,7 +18,7 @@ for package in ('k7_control', 'k7_tasks', 'k7_camera'):
 from k7_control.core import (Authority, limit_drive, project,
                              stanley, valid_scan)
 from k7_tasks.formation import FormationPlan, LeaderTrail, PathWindow, SlotPreview, column_transition, time_sample
-from k7_tasks.ref_path import INITIAL_FORMATION, TARGET_FORMATION, circle, figure8, formation_path, line
+from k7_tasks.ref_path import INITIAL_FORMATION, TARGET_FORMATION, circle, figure8, formation_path, line, target_slots
 from k7_camera.stereo_geometry import depth_from_disparity, obstacle_sectors
 
 
@@ -30,6 +30,18 @@ class ControlTests(unittest.TestCase):
                 self.assertEqual(len(points), 500)
                 self.assertAlmostEqual(points[0][0], 0.0)
                 self.assertAlmostEqual(points[0][1], 0.0)
+
+    def test_configured_circle_and_formation_dimensions(self):
+        path,_=formation_path('car1','circle',circle_radius=3.25)
+        for x,y,_ in path:
+            self.assertAlmostEqual(math.hypot(x,y-3.25),3.25)
+        self.assertEqual(target_slots('column',column_spacing=.8)['car3'],(1.6,0.))
+        triangle=target_slots('triangle',triangle_gap=1.2,triangle_half_width=.65)
+        self.assertAlmostEqual(math.dist(triangle['car2'],triangle['car3']),1.3)
+        self.assertEqual(triangle['car3'],(1.2,-.65))
+        ring=np.array(list(target_slots('ring',ring_radius=.72).values()))
+        np.testing.assert_allclose(np.linalg.norm(ring-ring.mean(axis=0),axis=1),.72)
+        self.assertAlmostEqual(math.dist(ring[1],ring[2]),.72*math.sqrt(3))
 
     def test_wheel_limits_preserve_curvature(self):
         v, w = limit_drive(0.8, 1.0, 0.329, 0.35)

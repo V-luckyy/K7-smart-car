@@ -12,7 +12,7 @@ from builtin_interfaces.msg import Time as TimeMsg
 from geometry_msgs.msg import PoseStamped, TwistStamped
 from nav_msgs.msg import Odometry, Path
 from std_srvs.srv import SetBool, Trigger
-from k7_msgs.msg import ControlReference, FleetState, MotionCommand
+from k7_msgs.msg import AcceptedTrajectory, ControlReference, FleetState, MotionCommand
 from k7_msgs.srv import SelectSource
 from k7_msgs.action import FollowPath, FollowLeader
 from k7_control.core import finite, project, wrap
@@ -53,6 +53,7 @@ class TaskManager(Node):
         self.started = self.last_reference = self.last_feedback = 0.0
         self.last_fleet_odom = None
         self.plan = None
+        self.accepted_path = self.create_publisher(AcceptedTrajectory, 'task/accepted_trajectory', 1)
         self.pub = self.create_publisher(ControlReference, 'control/reference', 1)
         self.candidate = (self.create_publisher(MotionCommand, 'control/candidate', 1)
                           if self.p['profile'] == 'manual' else None)
@@ -178,6 +179,7 @@ class TaskManager(Node):
             self.leader_sub = self.create_subscription(FleetState, handle.request.leader_topic,
                                                        self.leader_cb, 1)
         else:
+            self.accepted_path.publish(AcceptedTrajectory(path=handle.request.path,speeds=handle.request.speeds))
             self.plan = None
             if handle.request.speeds:
                 poses = handle.request.path.poses
@@ -188,6 +190,7 @@ class TaskManager(Node):
                 for p in poses:
                     h = yaw(p.pose.orientation)
                     q = PoseStamped()
+                    q.header = p.header
                     q.pose.position.x = p.pose.position.x + self.p['control_point']*math.cos(h)
                     q.pose.position.y = p.pose.position.y + self.p['control_point']*math.sin(h)
                     q.pose.orientation = p.pose.orientation
@@ -372,11 +375,11 @@ class TaskManager(Node):
         self.slot_receive_stamp = stamp + age
 
 
-    def publish_reference(self, path, speed):
+    def publish_reference(self, path, speed, speeds=()):
         if self.p['synchronized_start'] and (
                 self.release_ns != self.epoch_ns or self.get_clock().now().nanoseconds <= self.epoch_ns):
             speed = 0.
-        msg = ControlReference(path=path, speed_limit=float(speed))
+        msg = ControlReference(path=path, speed_limit=float(speed), speeds=list(speeds))
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.p['odom_frame']
         msg.permission_id.uuid = list(self.token)
@@ -444,7 +447,7 @@ class TaskManager(Node):
             reference = goal.path
             if self.plan:
                 reference = Path(header=goal.path.header, poses=self.control_poses[window])
-            self.publish_reference(reference, speed)
+            self.publish_reference(reference, speed, goal.speeds[window] if self.plan else ())
             self.last_reference = now
         if now-self.last_feedback >= 0.5:
             self.goal.publish_feedback(FollowPath.Feedback(progress=float(arc/max(total, 1e-6)),

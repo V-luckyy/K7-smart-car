@@ -61,7 +61,19 @@ def circle(count=361, radius=2.0):
 SHAPES = {'line': line, 'circle': circle, 'figure8': figure8, 'spiral': spiral}
 
 
-def formation_path(vehicle='car1', shape='spiral'):
+def target_slots(layout, column_spacing=.5, triangle_gap=.9, triangle_half_width=.5, ring_radius=.6):
+    if layout == 'column':
+        return {'car1': (0., 0.), 'car2': (column_spacing, 0.), 'car3': (2*column_spacing, 0.)}
+    # Three equally spaced cars around the centroid; car1 is the front vertex on body +x.
+    if layout == 'ring':
+        triangle_gap=1.5*ring_radius
+        triangle_half_width=math.sqrt(3)*ring_radius/2
+    if layout in ('triangle','ring'):
+        return {'car1': (0., 0.), 'car2': (triangle_gap, triangle_half_width), 'car3': (triangle_gap, -triangle_half_width)}
+    raise ValueError('unknown formation layout')
+
+
+def formation_path(vehicle='car1', shape='spiral', *, circle_radius=2.):
     """One car's (x, y, yaw) path in its own odom frame.
 
     The leader follows `shape`; followers ride the same shape shifted by their
@@ -75,7 +87,7 @@ def formation_path(vehicle='car1', shape='spiral'):
         shape = 'spiral'
     gap0, lat0 = INITIAL_FORMATION[vehicle]
     gap1, lat1 = TARGET_FORMATION[vehicle]
-    leader = SHAPES[shape]()
+    leader = circle(radius=circle_radius) if shape == 'circle' else SHAPES[shape]()
     count = len(leader)
     arc = [0.0]
     for i in range(1, count):
@@ -123,14 +135,14 @@ def formation_path(vehicle='car1', shape='spiral'):
     return result, (ox, oy)
 
 
-def make_path_goal(namespace, shape, *, align_start=False, speed=0.10):
+def make_path_goal(namespace, shape, *, align_start=False, speed=0.10, circle_radius=2.):
     from geometry_msgs.msg import PoseStamped
     from nav_msgs.msg import Path
     from k7_msgs.action import FollowPath
 
     path = Path()
     path.header.frame_id = namespace + '/odom' if namespace else 'odom'
-    points, _ = formation_path(namespace or 'car1', shape)
+    points, _ = formation_path(namespace or 'car1', shape, circle_radius=circle_radius)
     # Simulated fleets spawn facing odom +x; rotate the whole path about its start.
     heading = points[0][2] if align_start else 0.0
     c, s = math.cos(heading), math.sin(heading)
@@ -144,6 +156,36 @@ def make_path_goal(namespace, shape, *, align_start=False, speed=0.10):
 
     return FollowPath.Goal(path=path, target_speed=speed,
                            position_tolerance=0.10, yaw_tolerance=0.15)
+
+
+def route_goal(ns,shape,speed,radius,points=None):
+    from geometry_msgs.msg import PoseStamped
+    goal=make_path_goal(ns,shape if points is None else 'line',align_start=True,speed=speed,circle_radius=radius)
+    if points is not None:
+        points=list(points)
+        if len(points)==2:
+            points.insert(1,[(a+b)/2 for a,b in zip(*points)])
+        goal.path.poses=[]
+        for x,y in points:
+            p=PoseStamped()
+            p.pose.position.x,p.pose.position.y=float(x),float(y)
+            p.pose.orientation.w=1.
+            goal.path.poses.append(p)
+    return goal
+
+
+def schedule(goal,epoch_ns,slots,limits,wheel_limit,track,lateral_accel,accel,brake,yaw_limit,acquisition_distance=0.):
+    from .formation import FormationPlan
+    from rclpy.time import Time
+    plan=FormationPlan([(p.pose.position.x,p.pose.position.y) for p in goal.path.poses],
+                       goal.target_speed,slots,limits,wheel_limit,track,lateral_accel,accel,brake,yaw_limit,acquisition_distance)
+    goal.speeds=plan.speeds
+    for pose,t,h in zip(goal.path.poses,plan.times,plan.yaws):
+        pose.pose.orientation.z,pose.pose.orientation.w=math.sin(h/2),math.cos(h/2)
+        pose.header.frame_id=goal.path.header.frame_id
+        pose.header.stamp=Time(nanoseconds=epoch_ns+round(t*1e9)).to_msg()
+    goal.path.header.stamp=goal.path.poses[0].header.stamp
+    return plan
 
 
 def main(args=None):

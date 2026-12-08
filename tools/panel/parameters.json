@@ -1,0 +1,22 @@
+{
+  "cruise_speed": ["motion","请求巡航速度","m/s",0.01,1,0.1],
+  "circle_radius": ["circle","主车圆形路线半径","m",0.4,20,2],
+  "ring_radius": ["ring","三车编队外接圆半径","m",0.3,2.3,0.6],
+  "triangle_gap": ["triangle","从车在主车后方","m",0.3,5,0.9],
+  "triangle_half_width": ["triangle","单侧横向偏移","m",0.2,2,0.5],
+  "column_spacing": ["column","目标纵列车间距","m",0.35,2.5,0.5],
+  "stanley_gain": ["stanley","横向误差增益","s⁻¹",0,12,1],
+  "soft_speed": ["stanley","低速软化速度","m/s",0.01,2,0.1],
+  "control_point": ["stanley","控制点距驱动轴","m",0.03,1,0.25],
+  "max_steer": ["stanley","最大等效转角","rad",0.05,1.45,0.8],
+  "leader_limit": ["sim_speed","主车速度上限","m/s",0.01,2,0.3],
+  "follower_limit": ["sim_fleet","两辆从车速度上限","m/s",0.01,2,0.3],
+  "sim_wheel_limit": ["sim_speed","单轮轮缘速度上限","m/s",0.01,2,0.35],
+  "link_delay_ms": ["delay","固定延迟","ms",0,200,60],
+  "link_jitter_ms": ["delay","均匀抖动 ±","ms",0,200,0],
+  "xy_noise_std_m": ["packet","位置高斯噪声 σ","m",0,1,0.0005],
+  "loss_pct": ["packet","每包丢失概率","%",0,100,0],
+  "mass_pct": ["dynamics","车身质量波动 ±","%",0,80,10],
+  "accel_pct": ["dynamics","加速度上限波动 ±","%",0,80,20],
+  "random_seed": ["seed","随机种子","整数",0,2147483647,42]
+}

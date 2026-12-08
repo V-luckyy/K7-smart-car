@@ -8,6 +8,7 @@ from diagnostic_msgs.msg import DiagnosticArray
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from k7_msgs.msg import ControlReference, MotionCommand
+from .plugins import implementation, catalog
 from .core import finite, project, stanley, valid_scan
 from .ros_utils import elapsed_clock, diagnostic, fields, parameters, permission, stamp_fresh, yaw
 
@@ -26,8 +27,15 @@ class Controller(Node):
             base_frame='base_link', odom_frame='odom', max_path_points=512,
             reference_timeout=0.5, max_solve_ms=80.0, no_perception_test=False,
             test_speed_limit=0.05))
-        if self.p['algorithm'] != 'apf_stanley':
-            raise ValueError('Only apf_stanley is implemented for stereo; legacy MPC is not adapted')
+        name=self.p['algorithm']
+        if name=='apf_stanley' and self.p['no_perception_test']: name='stanley'
+        spec=catalog()[name]
+        if ('scan' in spec['inputs']) == self.p['no_perception_test']:
+            raise ValueError('controller perception mode mismatch')
+        self.p.update(parameters(self,{k:v['default'] for k,v in spec['parameters'].items() if k not in self.p}))
+        self.tracker=implementation(name)(self.p)
+        self.last_step=None
+        self.reference_point=spec['reference_point']
         if not (0 < self.p['stop_distance'] < self.p['slow_distance'] <= self.p['influence_distance']
                 and self.p['control_point'] > 0 and self.p['soft_speed'] > 0):
             raise ValueError('invalid controller geometry or distance limits')
@@ -58,6 +66,7 @@ class Controller(Node):
         data = fields(msg)
         token = permission(data.get('permission', ''))
         if token != self.token:
+            self.tracker.reset(); self.last_step=None
             self.path, self.ref = [], None
         self.token, self.auto = token, data.get('source') == '2'
         self.guard_time = self.elapsed_now()
@@ -81,9 +90,11 @@ class Controller(Node):
     def odom_cb(self, msg):
         q = msg.pose.pose
         pose = (q.position.x, q.position.y, yaw(q.orientation))
-        if (msg.header.frame_id == self.p['odom_frame'] and finite(*pose, msg.twist.twist.linear.x)
+        if (msg.header.frame_id == self.p['odom_frame'] and finite(*pose, msg.twist.twist.linear.x,msg.twist.twist.angular.z)
                 and stamp_fresh(self, msg.header.stamp, self.p['sensor_timeout'])):
             self.pose, self.measured_speed = pose, msg.twist.twist.linear.x
+            self.odom_stamp=msg.header.stamp.sec+msg.header.stamp.nanosec*1e-9
+            self.measured_yaw_rate=msg.twist.twist.angular.z
             self.odom_time = self.elapsed_now()
 
     def scan_cb(self, msg):
@@ -109,12 +120,19 @@ class Controller(Node):
             else:
                 angles = [self.scan.angle_min+i*self.scan.angle_increment for i in range(len(self.scan.ranges))]
                 ranges = self.scan.ranges
-            v, w, debug = stanley(self.path, self.pose, speed, self.measured_speed,
-                                  angles, ranges, self.p)
+            if self.last_step is None or now<self.last_step:
+                self.tracker.reset()
+                dt=1/self.p['rate']
+            else: dt=now-self.last_step
+            self.last_step=now
+            obs=dict(pose=self.pose,stamp=self.odom_stamp,speed=self.measured_speed,yaw_rate=self.measured_yaw_rate,angles=angles,ranges=ranges)
+            ref=dict(path=self.path,frame_id=self.p['odom_frame'],speed_limit=speed,point=self.reference_point,poses=self.ref.path.poses,speeds=self.ref.speeds)
+            v,w,debug=self.tracker.step(obs,ref,dt)
+            if not finite(v,w) or v<0 or v>speed+1e-6: raise ValueError('invalid controller output')
             debug['solve_ms'] = (time.monotonic()-start)*1000
             if debug['solve_ms'] > self.p['max_solve_ms']:
                 raise ValueError('controller exceeded solve budget')
-        except (ValueError, RuntimeError, KeyError) as exc:
+        except Exception as exc:
             self.get_logger().error(str(exc), throttle_duration_sec=2.0)
             return
         msg = MotionCommand()
