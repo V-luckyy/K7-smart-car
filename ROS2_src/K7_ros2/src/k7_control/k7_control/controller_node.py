@@ -1,10 +1,13 @@
+import csv
 import math
+from pathlib import Path
 import time
 
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from diagnostic_msgs.msg import DiagnosticArray
+from geometry_msgs.msg import Vector3Stamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from k7_msgs.msg import ControlReference, MotionCommand
@@ -23,7 +26,8 @@ class Controller(Node):
             speed_gain=1.0,
             stop_distance=0.3, slow_distance=0.9, influence_distance=1.2,
             max_repulsion=8.0, apf_gain=0.4, bypass_side=1.0,
-            debug=False, debug_fields=['cte', 'heading_error', 'solve_ms'],
+            debug=False, debug_rate=5.0, debug_fields=['cte', 'heading_error', 'solve_ms'],
+            gain_file='', algo_log_path='',
             base_frame='base_link', odom_frame='odom', max_path_points=512,
             reference_timeout=0.5, max_solve_ms=80.0, no_perception_test=False,
             test_speed_limit=0.05))
@@ -33,8 +37,12 @@ class Controller(Node):
         if ('scan' in spec['inputs']) == self.p['no_perception_test']:
             raise ValueError('controller perception mode mismatch')
         self.p.update(parameters(self,{k:v['default'] for k,v in spec['parameters'].items() if k not in self.p}))
+        self.algo_name = name
+        self.spec_inputs = set(spec['inputs'])
         self.tracker=implementation(name)(self.p)
         self.last_step=None
+        self.step_idx = 0
+        self.algo_file = self.algo_writer = self.algo_fields = None
         self.reference_point=spec['reference_point']
         if not (0 < self.p['stop_distance'] < self.p['slow_distance'] <= self.p['influence_distance']
                 and self.p['control_point'] > 0 and self.p['soft_speed'] > 0):
@@ -49,6 +57,7 @@ class Controller(Node):
         self.guard_time = -math.inf
         self.last_debug = 0.0
         self.pub = self.create_publisher(MotionCommand, 'control/candidate', 1)
+        self.applied_pub = self.create_publisher(Vector3Stamped, 'control/applied_input', 1)
         self.debug_pub = (self.create_publisher(DiagnosticArray, 'control/debug', 1)
                           if self.p['debug'] else None)
         self.create_subscription(ControlReference, 'control/reference', self.reference_cb, 1)
@@ -126,6 +135,18 @@ class Controller(Node):
             else: dt=now-self.last_step
             self.last_step=now
             obs=dict(pose=self.pose,stamp=self.odom_stamp,speed=self.measured_speed,yaw_rate=self.measured_yaw_rate,angles=angles,ranges=ranges)
+            if 'leader_state' in self.spec_inputs and self.ref.has_leader:
+                ls = self.ref.leader_state
+                obs['leader'] = dict(
+                    stamp=ls.header.stamp.sec + ls.header.stamp.nanosec * 1e-9,
+                    pose=(ls.x, ls.y, ls.yaw),
+                    speed=ls.linear_speed,
+                    yaw_rate=ls.angular_speed,
+                    accel=(ls.accel_x, ls.accel_y),
+                    slot=(self.ref.gap, self.ref.lateral_offset),
+                    event_seq=ls.event_seq,
+                    tx_reason=ls.tx_reason,
+                )
             ref=dict(path=self.path,frame_id=self.p['odom_frame'],speed_limit=speed,point=self.reference_point,poses=self.ref.path.poses,speeds=self.ref.speeds)
             v,w,debug=self.tracker.step(obs,ref,dt)
             if not finite(v,w) or v<0 or v>speed+1e-6: raise ValueError('invalid controller output')
@@ -141,11 +162,46 @@ class Controller(Node):
         msg.permission_id.uuid = list(self.token)
         msg.twist.linear.x, msg.twist.angular.z = float(v), float(w)
         self.pub.publish(msg)
-        if self.debug_pub and now-self.last_debug >= 0.2:
+        if 'ax_nom' in debug and 'ay_nom' in debug:
+            inp = Vector3Stamped()
+            inp.header.stamp = msg.header.stamp
+            inp.header.frame_id = self.p['odom_frame']
+            inp.vector.x = float(debug['ax_nom'])
+            inp.vector.y = float(debug['ay_nom'])
+            inp.vector.z = float(debug.get('triggered', 1.0))
+            self.applied_pub.publish(inp)
+        self.step_idx += 1
+        if self.p['algo_log_path']:
+            self._log_algo_step(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9, v, w, debug)
+        debug_period = 1.0 / max(0.5, float(self.p['debug_rate']))
+        if self.debug_pub and now-self.last_debug >= debug_period:
             debug.update(v=v, w=w)
             self.debug_pub.publish(diagnostic(self, 'controller',
                 {k: debug[k] for k in self.p['debug_fields'] if k in debug}))
             self.last_debug = now
+
+    def _log_algo_step(self, stamp, v, w, debug):
+        if self.algo_file is None:
+            path = Path(self.p['algo_log_path'])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self.algo_file = path.open('w', newline='', encoding='utf-8')
+            self.algo_fields = sorted(k for k, val in debug.items() if isinstance(val, (int, float)))
+            self.algo_writer = csv.writer(self.algo_file)
+            self.algo_writer.writerow(['stamp', 'step_idx', 'algo', 'v_cmd', 'w_cmd', 'v_meas', 'w_meas'] + self.algo_fields)
+        row = [stamp, self.step_idx, self.algo_name, v, w, self.measured_speed, self.measured_yaw_rate]
+        row.extend(debug.get(k, '') for k in self.algo_fields)
+        self.algo_writer.writerow(row)
+        if self.step_idx % 10 == 0:
+            self.algo_file.flush()
+
+    def destroy_node(self):
+        if self.algo_file is not None:
+            try:
+                self.algo_file.flush()
+                self.algo_file.close()
+            finally:
+                self.algo_file = None
+        return super().destroy_node()
 
 
 def main(args=None):

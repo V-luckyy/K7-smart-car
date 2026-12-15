@@ -31,7 +31,11 @@ def build(context):
     common = config['common']
     layout = arg('layout')
     fleet = layout != 'single'
-    slots = INITIAL_FORMATION if fleet else {'': (0.0, 0.0)}
+    init_gap = float(arg('initial_column_spacing'))
+    if not (0.3 <= init_gap <= 2.5 and math.isfinite(init_gap)):
+        raise ValueError('initial_column_spacing must be in [0.3, 2.5]')
+    init_slots = {'car1': (0.0, 0.0), 'car2': (init_gap, 0.0), 'car3': (2.0 * init_gap, 0.0)}
+    slots = init_slots if fleet else {'': (0.0, 0.0)}
     rear_limit = arg('car3_start_limit') == 'true'
     start_task = arg('start_task').lower() == 'true'
     if start_task and not fleet:
@@ -95,19 +99,26 @@ def build(context):
         launch_arguments={'gz_args': gz_args}.items()))
 
     # Spawn and odom alignment describe the initial column, even for a triangle goal.
+    algo_extra = json.loads(arg('algo_params_json')) if arg('algo_params_json') else {}
+    gain_file = arg('gain_file')
+    csv_dir = arg('csv_dir')
+    role_index = {'': 0, 'car1': 0, 'car2': 1, 'car3': 2}
     for car, (gap, lateral) in slots.items():
         role='leader' if car in ('','car1') else 'follower'
         alg=config.get('panel_controllers',{}).get(role,{})
         selected=alg.get('id',algorithm)
         if selected=='auto': selected='stanley'
-        overrides=alg.get('params',{})
+        overrides={**alg.get('params',{}), **algo_extra}
         from k7_control.plugins import catalog
-        control_point=0. if catalog()[selected]['reference_point']=='axle' else overrides.get('control_point',config['controller_node']['control_point'])
+        spec = catalog()[selected]
+        control_point=0. if spec['reference_point']=='axle' else overrides.get('control_point',config['controller_node']['control_point'])
+        if 'role' in spec['parameters'] and 'role' not in overrides:
+            overrides['role'] = role_index.get(car, 0)
         speed_limit = limits[car or 'car1']
         prefix = car + '/' if car else ''
         base, odom = prefix + 'base_link', prefix + 'odom'
         vehicle_profile = profile
-        if fleet:
+        if fleet and profile != 'manual':
             vehicle_profile = 'trajectory' if car == 'car1' else 'formation'
         mass = round(rng.uniform(2.5*(1-mass_pct/100), 2.5*(1+mass_pct/100)), 4) if mass_pct else 2.5
         accel = round(rng.uniform(1-accel_pct/100, 1+accel_pct/100), 4) if accel_pct else 1.0
@@ -142,8 +153,13 @@ def build(context):
         node(car, 'k7_tasks', 'task_manager', dict(profile=vehicle_profile, base_frame=base,
              odom_frame=odom, publish_fleet=(car == 'car1'), **alignment), ('wheel_limit', 'sensor_timeout'))
         if vehicle_profile != 'manual':
-            node(car, 'k7_control', 'controller_node', dict(**overrides, algorithm=selected, base_frame=base,
-                 odom_frame=odom, no_perception_test=True, test_speed_limit=speed_limit),
+            ctrl_extra = dict(**overrides, algorithm=selected, base_frame=base,
+                odom_frame=odom, no_perception_test=True, test_speed_limit=speed_limit)
+            if gain_file:
+                ctrl_extra['gain_file'] = gain_file
+            if csv_dir:
+                ctrl_extra['algo_log_path'] = os.path.join(os.path.expanduser(csv_dir), f'algo_{car or "car1"}.csv')
+            node(car, 'k7_control', 'controller_node', ctrl_extra,
                  ('track', 'wheel_limit', 'sensor_timeout', 'stop_distance'))
         node(car, 'k7_experiment', 'experiment_recorder', dict(enabled=arg('record').lower() == 'true',
              config_file=config_file, config_sha256=hashlib.sha256(config_bytes).hexdigest(),
@@ -180,6 +196,7 @@ def build(context):
     if start_task:
         nodes.append(Node(package='k7_sim', executable='formation_mission', respawn=arg('wait_for_start')=='true' and not arg('csv_dir'), respawn_delay=0.5, parameters=[
             {'route_file': ParameterValue(arg('route_file'),value_type=str), 'wait_for_start': arg('wait_for_start') == 'true', 'car3_start_limit': rear_limit, 'layout': layout, 'shape': arg('shape'), 'cruise_speed': cruise, 'use_sim_time': True,
+             'initial_column_spacing': init_gap,
              'car_limits': values, 'wheel_limit': common['wheel_limit'], 'track': common['track'],
              'yaw_limit': config['command_guard']['max_angular'], **planning, **geometry, **link, 'link_delay_ms': delay, 'seed': seed, 'dynamics': json.dumps(dynamics),
              'truth_topic': ParameterValue(arg('truth_topic'), value_type=str),
@@ -195,6 +212,7 @@ def generate_launch_description():
                      spawn_z='0.01', headless='false', rviz='true', record='false')
     choices = {'layout': ['single', 'column', 'triangle', 'ring'], 'shape': list(SHAPES), 'car3_start_limit': ['true','false'], 'contact_sensors': ['true','false']}
     arguments.update(ring_radius='0.6', circle_radius='2.0', triangle_gap='0.9', triangle_half_width='0.5', column_spacing='0.5',
+                     initial_column_spacing='0.5', algo_params_json='', gain_file='',
                      link_jitter_ms='0', loss_pct='0', xy_noise_std_m='', mass_pct='', accel_pct='')
     arguments.update(route_file='', wait_for_start='false', contact_sensors='false', car3_start_limit='true', car_speed_limits='', sim_wheel_limit='', lateral_accel='0.14', plan_accel='0.18', plan_brake='0.18', truth_topic='', cruise_speed='0.10', csv_dir='', link_delay_ms='0', random_seed='-1', layout='single', shape='spiral', start_task='false')
     declared = [DeclareLaunchArgument(key, default_value=value, choices=choices.get(key))

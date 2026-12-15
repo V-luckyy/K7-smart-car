@@ -9,7 +9,7 @@ from rclpy.node import Node
 from rclpy.task import Future
 from diagnostic_msgs.msg import DiagnosticArray
 from builtin_interfaces.msg import Time as TimeMsg
-from geometry_msgs.msg import PoseStamped, TwistStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped, Vector3Stamped
 from nav_msgs.msg import Odometry, Path
 from std_srvs.srv import SetBool, Trigger
 from k7_msgs.msg import AcceptedTrajectory, ControlReference, FleetState, MotionCommand
@@ -52,6 +52,8 @@ class TaskManager(Node):
         self.guard_time = -math.inf
         self.started = self.last_reference = self.last_feedback = 0.0
         self.last_fleet_odom = None
+        self.applied_input = (0.0, 0.0, 0, 0)
+        self.leader_odom_state = None
         self.plan = None
         self.accepted_path = self.create_publisher(AcceptedTrajectory, 'task/accepted_trajectory', 1)
         self.pub = self.create_publisher(ControlReference, 'control/reference', 1)
@@ -78,6 +80,7 @@ class TaskManager(Node):
         self.create_timer(0.05, self.tick)
         self.create_timer(1.0, self.publish_status)
         if self.fleet:
+            self.create_subscription(Vector3Stamped, 'control/applied_input', self.applied_input_cb, 1)
             self.create_timer(0.1, self.publish_fleet)
 
     def reserve(self, expected):
@@ -362,6 +365,19 @@ class TaskManager(Node):
             self.begin_stop(2, str(exc))
             return
         self.leader_time = self.elapsed_now()
+        lo = FleetState()
+        lo.header.stamp = msg.header.stamp
+        lo.header.frame_id = self.p['odom_frame']
+        lo.session_id = msg.session_id
+        lo.x, lo.y, lo.yaw = float(point[0]), float(point[1]), float(heading)
+        lo.linear_speed, lo.angular_speed = float(v), float(w)
+        lo.state = msg.state
+        # Rotate nominal leader planar acceleration from fleet frame into local odom frame.
+        lo.accel_x = float(c * msg.accel_x + s * msg.accel_y)
+        lo.accel_y = float(-s * msg.accel_x + c * msg.accel_y)
+        lo.event_seq = msg.event_seq
+        lo.tx_reason = msg.tx_reason
+        self.leader_odom_state = lo
         if self.preview:
             self.preview_reference = self.preview.reference((dx+self.p['fleet_x'],dy+self.p['fleet_y']),
                 point,heading,self.pose[:2],v,goal.max_speed,self.p['gap_gain'],
@@ -383,6 +399,11 @@ class TaskManager(Node):
         msg.header.stamp = self.get_clock().now().to_msg()
         msg.header.frame_id = self.p['odom_frame']
         msg.permission_id.uuid = list(self.token)
+        if self.mode == 'FOLLOW_LEADER' and self.leader_odom_state is not None and self.goal is not None:
+            msg.has_leader = True
+            msg.leader_state = self.leader_odom_state
+            msg.gap = float(self.goal.request.gap)
+            msg.lateral_offset = float(self.goal.request.lateral_offset)
         self.pub.publish(msg)
 
     def tick(self):
@@ -505,6 +526,16 @@ class TaskManager(Node):
             dict(state=self.mode, permission=self.token.hex()),
             2 if self.mode == 'FAULT' else 0, getattr(self, 'stop_reason', '')))
 
+    def applied_input_cb(self, msg):
+        if finite(msg.vector.x, msg.vector.y, msg.vector.z):
+            c, s = math.cos(self.p['fleet_yaw']), math.sin(self.p['fleet_yaw'])
+            # Rotate nominal leader acceleration from local odom frame into fleet frame.
+            ax = c * msg.vector.x - s * msg.vector.y
+            ay = s * msg.vector.x + c * msg.vector.y
+            seq = self.applied_input[2] + (1 if msg.vector.z > 0.5 else 0)
+            tx_reason = 1 if msg.vector.z > 0.5 else 0
+            self.applied_input = (ax, ay, seq, tx_reason)
+
     def publish_fleet(self):
         if not self.p['formation_alignment_confirmed']:
             return
@@ -523,6 +554,8 @@ class TaskManager(Node):
         msg.linear_speed, msg.angular_speed = self.odom.twist.twist.linear.x, self.odom.twist.twist.angular.z
         msg.state = (FleetState.FAULT if self.mode == 'FAULT' else FleetState.STOPPING if self.mode == 'STOPPING'
                      else FleetState.IDLE if self.mode == 'IDLE' else FleetState.RUNNING)
+        msg.accel_x, msg.accel_y = float(self.applied_input[0]), float(self.applied_input[1])
+        msg.event_seq, msg.tx_reason = int(self.applied_input[2]), int(self.applied_input[3])
         self.fleet.publish(msg)
 
 

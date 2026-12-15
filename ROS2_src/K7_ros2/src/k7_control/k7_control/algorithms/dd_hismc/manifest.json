@@ -1,0 +1,111 @@
+{
+  "label": "Data-Driven Hierarchical ISMC",
+  "version": "1.0",
+  "entry": "HismcController",
+  "dependencies": [
+    "numpy"
+  ],
+  "environments": [
+    "sim",
+    "real"
+  ],
+  "roles": [
+    "leader",
+    "follower"
+  ],
+  "inputs": [
+    "odom",
+    "leader_state"
+  ],
+  "reference_point": "axle",
+  "parameters": {
+    "role": {
+      "type": "integer",
+      "label": "角色(0主车/1从车1/2从车2)",
+      "unit": "",
+      "min": 0,
+      "max": 2,
+      "default": 0
+    },
+    "control_point": {
+      "type": "number",
+      "label": "前置控制点Lc",
+      "unit": "m",
+      "min": 0.1,
+      "max": 0.4,
+      "default": 0.25
+    },
+    "enable_ff": {
+      "type": "integer",
+      "label": "启用参考/主车前馈",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    },
+    "enable_ism": {
+      "type": "integer",
+      "label": "启用积分滑模切换项",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    },
+    "boundary_layer": {
+      "type": "number",
+      "label": "滑模边界层厚度eps_bl",
+      "unit": "",
+      "min": 0.0,
+      "max": 0.5,
+      "default": 0.05
+    },
+    "eta_margin": {
+      "type": "number",
+      "label": "可达性裕度eta",
+      "unit": "",
+      "min": 0.0,
+      "max": 1.0,
+      "default": 0.02
+    },
+    "theta_max": {
+      "type": "number",
+      "label": "切换增益安全上限",
+      "unit": "m/s^2",
+      "min": 0.0,
+      "max": 1.2,
+      "default": 0.45
+    },
+    "offset_mode": {
+      "type": "integer",
+      "label": "偏移模式(0惯性常值/1车体旋转)",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 1
+    },
+    "accel_limit": {
+      "type": "number",
+      "label": "虚拟加速度上限",
+      "unit": "m/s^2",
+      "min": 0.1,
+      "max": 1.2,
+      "default": 0.6
+    },
+    "disturb_amp": {
+      "type": "number",
+      "label": "软件注入匹配扰动幅值",
+      "unit": "m/s^2",
+      "min": 0.0,
+      "max": 0.5,
+      "default": 0.0
+    },
+    "disturb_freq": {
+      "type": "number",
+      "label": "软件注入扰动频率",
+      "unit": "Hz",
+      "min": 0.0,
+      "max": 2.0,
+      "default": 0.25
+    }
+  }
+}

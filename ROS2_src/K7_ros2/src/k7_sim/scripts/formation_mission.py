@@ -29,6 +29,8 @@ class Mission(Node):
         super().__init__('formation_mission')
         self.elapsed_now = elapsed_clock(self)
         layout = self.declare_parameter('layout', 'column').value
+        init_gap = self.declare_parameter('initial_column_spacing', 0.5).value
+        self.initial_slots = {'car1': (0.0, 0.0), 'car2': (init_gap, 0.0), 'car3': (2.0 * init_gap, 0.0)}
         dimensions = {k:self.declare_parameter(k,v).value for k,v in
                       [('column_spacing',.5),('triangle_gap',.9),('triangle_half_width',.5),('ring_radius',.6)]}
         self.slots = target_slots(layout, **dimensions)
@@ -67,7 +69,7 @@ class Mission(Node):
             self.directory.mkdir(parents=True, exist_ok=True)
             # Exclusive creation keeps separate runs from mixing timestamps.
             self.meta = dict(layout=layout, shape=self.shape, cruise_speed=self.cruise, target_policy="fixed_leader_offset", car_limits=self.limits, car3_start_limit=rear_limit, **self.planning,
-                             slots=self.slots, circle_radius=self.radius, link_jitter_ms=self.jitter, loss_pct=self.loss, link_delay_ms=self.delay, seed=seed, dynamics=dynamics, xy_noise_std_m=self.noise)
+                             initial_slots=self.initial_slots, slots=self.slots, circle_radius=self.radius, link_jitter_ms=self.jitter, loss_pct=self.loss, link_delay_ms=self.delay, seed=seed, dynamics=dynamics, xy_noise_std_m=self.noise)
             with (self.directory/'mission.json').open('x') as f:
                 json.dump(self.meta, f, indent=2)
             if truth_topic:
@@ -189,7 +191,7 @@ class Mission(Node):
         epoch=self.get_clock().now().nanoseconds+4_000_000_000
         plan=schedule(goal,epoch,self.slots,self.limits,self.planning['wheel_limit'],self.planning['track'],
                       self.planning['lateral_accel'],self.planning['plan_accel'],self.planning['plan_brake'],
-                      self.planning['yaw_limit'],2.*INITIAL_FORMATION['car3'][0] if self.slots!=INITIAL_FORMATION else 0.)
+                      self.planning['yaw_limit'],2.*self.initial_slots['car3'][0] if self.slots!=self.initial_slots else 0.)
         if self.directory:
             with (self.directory/'reference_car1.csv').open('x', newline='') as f:
                 w = csv.writer(f)

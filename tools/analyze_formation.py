@@ -72,9 +72,10 @@ def analyze(directory, shape=None, origins=None, start=None, layout='triangle', 
     if len(t)<2:
         raise ValueError('no common mission interval')
     actual = []
+    init_slots = meta.get('initial_slots', INITIAL_FORMATION)
     for car, a in zip(CARS, src):
         # Launch convention: parallel odom axes, each car at its own column origin.
-        g, l = (0., 0.) if world else INITIAL_FORMATION[car]
+        g, l = (0., 0.) if world else init_slots[car]
         actual.append(np.column_stack([np.interp(t,a[:,0],a[:,1])-g,
                                        np.interp(t,a[:,0],a[:,2])+l,
                                        np.interp(t,a[:,0],np.unwrap(a[:,3]))]))
