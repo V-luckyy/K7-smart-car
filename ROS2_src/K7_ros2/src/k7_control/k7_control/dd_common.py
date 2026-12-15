@@ -91,17 +91,26 @@ def eval_follower_target(obs: dict, ref: dict, lc: float, offset_mode: int) -> t
         lv = float(leader['speed'])
         lw = float(leader['yaw_rate'])
         gap, lat = leader['slot']
-        xi_l = hand_state((lx, ly, lyaw), lv, lw, lc)
         if offset_mode == 1:
             # Body-rotated slot matching k7_tasks.formation.LeaderTrail.slot()
             c, s = math.cos(lyaw), math.sin(lyaw)
-            off_p = np.array([-gap * c - lat * s, -gap * s + lat * c], dtype=float)
-            off_v = np.array([lw * (gap * s - lat * c), lw * (-gap * c - lat * s)], dtype=float)
+            slot_axle = np.array([lx - gap * c - lat * s, ly - gap * s + lat * c], dtype=float)
+            slot_vel = np.array([
+                (lv - lw * lat) * c + lw * gap * s,
+                (lv - lw * lat) * s - lw * gap * c,
+            ], dtype=float)
+            slot_speed = float(np.linalg.norm(slot_vel))
+            slot_yaw = math.atan2(slot_vel[1], slot_vel[0]) if slot_speed > 0.02 else lyaw
+            cs, ss = math.cos(slot_yaw), math.sin(slot_yaw)
+            pc_des = slot_axle + np.array([lc * cs, lc * ss], dtype=float)
+            vc_des = slot_vel + np.array([-lc * lw * ss, lc * lw * cs], dtype=float)
+            xi_des = np.concatenate([pc_des, vc_des])
         else:
             # Strict inertial constant offset (Ah_fl = 0)
+            xi_l = hand_state((lx, ly, lyaw), lv, lw, lc)
             off_p = np.array([-gap, lat], dtype=float)
             off_v = np.zeros(2, dtype=float)
-        xi_des = xi_l + np.concatenate([off_p, off_v])
+            xi_des = xi_l + np.concatenate([off_p, off_v])
         accel = leader.get('accel')
         u_l = np.array(accel, dtype=float) if accel is not None else np.zeros(2, dtype=float)
         return xi_des, u_l, lv
@@ -146,8 +155,8 @@ def accel_to_diff_drive(
     v_raw = float(c * vc_cmd[0] + s * vc_cmd[1])
     w_raw = float((-s * vc_cmd[0] + c * vc_cmd[1]) / lc)
 
-    # Prevent forward_only wheel clamp from zeroing angular correction during active cruise.
-    v_floor = min(0.015, speed_limit) if (speed_limit > 1e-4 and v_ref > 0.01) else 0.0
+    # Prevent forward_only wheel clamp from zeroing angular correction or blocking synchronized departure.
+    v_floor = min(0.015, speed_limit) if speed_limit > 1e-4 else 0.0
     if v_raw < v_floor:
         v_raw = v_floor
         sat_flag |= 2
