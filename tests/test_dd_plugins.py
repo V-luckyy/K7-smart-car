@@ -204,5 +204,138 @@ class DataDrivenPluginTests(unittest.TestCase):
                 self.assertAlmostEqual(d2['disturb_x'], 0.08 * math.sin(expected_ang), places=12)
                 self.assertAlmostEqual(d2['disturb_y'], 0.08 * math.cos(expected_ang), places=12)
 
+    def test_slot_yaw_rate_mode_backward_compat_10hz_zoh_and_reset(self):
+        import numpy as np
+        from k7_control.core import wrap
+        from k7_control.dd_common import eval_follower_target
+
+        # 1. Manifest parameter validation & default=0
+        spec = plugins.catalog()['dd_hismc']
+        self.assertEqual(spec['parameters']['slot_yaw_rate_mode']['default'], 0)
+        for valid_mode in (0, 1):
+            checked = plugins.check_params(spec, dict(slot_yaw_rate_mode=valid_mode))
+            self.assertEqual(checked['slot_yaw_rate_mode'], valid_mode)
+        with self.assertRaises(ValueError):
+            plugins.check_params(spec, dict(slot_yaw_rate_mode=2))
+        with self.assertRaises(ValueError):
+            plugins.check_params(spec, dict(slot_yaw_rate_mode=-1))
+
+        # 2. Sequence of 10 Hz leader snapshots with 20 Hz ZOH duplicates and large phi_dot (verifying zero clipping/filtering)
+        lc = 0.25
+        gap, lat = 0.9, 0.5
+        snaps = [
+            # (stamp, pose, speed, yaw_rate)
+            (10.00, (1.00, 0.00, 0.10), 0.15, 0.05),
+            (10.00, (1.00, 0.00, 0.10), 0.15, 0.05),  # ZOH repeat of first snapshot
+            (10.10, (1.015, 0.002, 0.11), 0.15, 0.45),  # 0.10 s jump with strong yaw_rate change -> large |phi_dot|
+            (10.10, (10.0, 0.0, 0.11), 0.15, 0.45),  # ZOH repeat (same stamp): must hold previous phi_dot & dt_l
+            (10.22, (1.033, 0.005, 0.15), 0.15, -0.35),  # non-uniform dt_l = 0.12 s, large opposite jump (no clipping)
+            (10.32, (1.034, 0.005, 0.15), 0.005, 0.0),  # low slot_speed <= 0.02 -> fallback to lw
+            (10.42, (1.049, 0.007, 0.16), 0.15, 0.10),  # prev_slot_speed <= 0.02 -> still fallback to lw
+            (10.52, (1.064, 0.009, 0.18), 0.15, 0.25),  # both > 0.02 -> active backward diff again
+        ]
+
+        def make_leader(snap):
+            st, pose, lv, lw = snap
+            return dict(
+                stamp=st, pose=pose, speed=lv, yaw_rate=lw,
+                accel=(0.01, -0.02), slot=(gap, lat), event_seq=1, tx_reason=1,
+            )
+
+        def slot_vel_yaw(snap):
+            _, (_, _, lyaw), lv, lw = snap
+            c, s = math.cos(lyaw), math.sin(lyaw)
+            sv = np.array([(lv - lw * lat) * c + lw * gap * s, (lv - lw * lat) * s - lw * gap * c], dtype=float)
+            sp = float(np.linalg.norm(sv))
+            sy = math.atan2(sv[1], sv[0]) if sp > 0.02 else lyaw
+            return sv, sp, sy
+
+        # 3. Verify mode=0 bitwise identity against legacy call (no hist/mode)
+        hist0 = {}
+        hist1 = {}
+        ref = self._ref(speed_limit=0.30)
+        for idx, snap in enumerate(snaps):
+            obs = self._obs(pose=(0.0, 0.0, 0.0), speed=0.10, stamp=snap[0], leader=make_leader(snap))
+            xi_leg, u_leg, v_leg = eval_follower_target(obs, ref, lc, 1)
+            diag0 = {}
+            xi_m0, u_m0, v_m0 = eval_follower_target(obs, ref, lc, 1, slot_yaw_rate_mode=0, leader_hist=hist0, diag=diag0)
+            self.assertTrue(np.array_equal(xi_m0, xi_leg))
+            self.assertTrue(np.array_equal(u_m0, u_leg))
+            self.assertEqual(v_m0, v_leg)
+
+            diag1 = {}
+            xi_m1, u_m1, v_m1 = eval_follower_target(obs, ref, lc, 1, slot_yaw_rate_mode=1, leader_hist=hist1, diag=diag1)
+            # pc_des is bitwise identical across modes
+            self.assertTrue(np.array_equal(xi_m1[:2], xi_leg[:2]))
+            self.assertEqual(v_m1, v_leg)
+            # Mode 0 records identical phi_dot_10hz diagnostic while keeping lw in vc_des
+            self.assertEqual(diag0['phi_dot_10hz'], diag1['phi_dot_10hz'])
+            self.assertEqual(diag0['slot_yaw_rate_used'], snap[3])
+            self.assertEqual(diag1['slot_yaw_rate_used'], diag1['phi_dot_10hz'])
+
+            if idx in (0, 1):
+                self.assertEqual(diag1['leader_dt_s'], 0.0)
+                self.assertEqual(diag1['phi_dot_10hz'], snap[3])
+                self.assertTrue(np.array_equal(xi_m1, xi_leg))
+            elif idx in (2, 3):
+                sv_prev, _, sy_prev = slot_vel_yaw(snaps[0])
+                sv_cur, sp_cur, sy_cur = slot_vel_yaw(snaps[2])
+                dt_exp = 0.10
+                exp_phi_dot = wrap(sy_cur - sy_prev) / dt_exp
+                a_bwd = (sv_cur - sv_prev) / dt_exp
+                exp_cross = (sv_cur[0] * a_bwd[1] - sv_cur[1] * a_bwd[0]) / (sp_cur ** 2)
+                self.assertAlmostEqual(diag1['leader_dt_s'], dt_exp, places=12)
+                self.assertAlmostEqual(diag1['phi_dot_10hz'], exp_phi_dot, places=12)
+                self.assertAlmostEqual(diag1['phi_dot_cross_10hz'], exp_cross, places=12)
+                self.assertAlmostEqual(diag1['lc_w_minus_phidot_10hz'], lc * (snap[3] - exp_phi_dot), places=12)
+                # Confirm vc_des uses exact phi_dot (for idx=2)
+                if idx == 2:
+                    exp_vc = sv_cur + np.array([-lc * exp_phi_dot * math.sin(sy_cur), lc * exp_phi_dot * math.cos(sy_cur)])
+                    self.assertTrue(np.allclose(xi_m1[2:], exp_vc, rtol=0.0, atol=1e-12))
+            elif idx == 4:
+                sv_prev, _, sy_prev = slot_vel_yaw(snaps[2])
+                sv_cur, sp_cur, sy_cur = slot_vel_yaw(snaps[4])
+                dt_exp = 0.12
+                exp_phi_dot = wrap(sy_cur - sy_prev) / dt_exp
+                self.assertGreater(abs(exp_phi_dot), 5.0)  # Large unclipped angular velocity
+                self.assertAlmostEqual(diag1['leader_dt_s'], dt_exp, places=12)
+                self.assertAlmostEqual(diag1['phi_dot_10hz'], exp_phi_dot, places=12)
+            elif idx in (5, 6):
+                # Low-speed fallback
+                self.assertEqual(diag1['phi_dot_10hz'], snap[3])
+                self.assertEqual(diag1['phi_dot_cross_10hz'], snap[3])
+            elif idx == 7:
+                sv_prev, _, sy_prev = slot_vel_yaw(snaps[6])
+                sv_cur, _, sy_cur = slot_vel_yaw(snaps[7])
+                exp_phi_dot = wrap(sy_cur - sy_prev) / 0.10
+                self.assertAlmostEqual(diag1['phi_dot_10hz'], exp_phi_dot, places=12)
+
+        # 4. End-to-end HismcController test: mode=0 vs mode=1, reset() clears leader_hist, stable debug CSV keys
+        ctrl0 = plugins.implementation('dd_hismc')(dict(role=1, offset_mode=1, slot_yaw_rate_mode=0, disturb_amp=0.0))
+        ctrl1 = plugins.implementation('dd_hismc')(dict(role=1, offset_mode=1, slot_yaw_rate_mode=1, disturb_amp=0.0))
+        ctrl_l = plugins.implementation('dd_hismc')(dict(role=0, offset_mode=1, slot_yaw_rate_mode=1, disturb_amp=0.0))
+
+        # Stopped tick keys must match leader and follower active tick keys exactly
+        _, _, d_stop = ctrl1.step(self._obs(speed=0.0, leader=make_leader(snaps[0])), self._ref(speed_limit=0.0), 0.05)
+        _, _, d_lead = ctrl_l.step(self._obs(speed=0.10), self._ref(speed_limit=0.30), 0.05)
+        v0_a, w0_a, d0_a = ctrl0.step(self._obs(pose=(0.0, 0.0, 0.1), speed=0.10, leader=make_leader(snaps[0])), ref, 0.05)
+        v1_a, w1_a, d1_a = ctrl1.step(self._obs(pose=(0.0, 0.0, 0.1), speed=0.10, leader=make_leader(snaps[0])), ref, 0.05)
+        self.assertEqual(set(d_stop.keys()), set(d_lead.keys()))
+        self.assertEqual(set(d_stop.keys()), set(d1_a.keys()))
+        # First active step matches identically because phi_dot falls back to lw
+        self.assertEqual((v0_a, w0_a), (v1_a, w1_a))
+        # Second step with new 10 Hz snapshot produces different command under mode=1 vs mode=0
+        v0_b, w0_b, d0_b = ctrl0.step(self._obs(pose=(0.01, 0.0, 0.1), speed=0.10, leader=make_leader(snaps[2])), ref, 0.05)
+        v1_b, w1_b, d1_b = ctrl1.step(self._obs(pose=(0.01, 0.0, 0.1), speed=0.10, leader=make_leader(snaps[2])), ref, 0.05)
+        self.assertNotAlmostEqual(d0_b['vc_des_y'], d1_b['vc_des_y'], places=6)
+        self.assertTrue((v0_b != v1_b) or (w0_b != w1_b))
+
+        # reset() clears leader_hist so first step after reset again has leader_dt_s == 0.0
+        ctrl1.reset()
+        self.assertEqual(ctrl1.leader_hist, {})
+        _, _, d1_after_reset = ctrl1.step(self._obs(pose=(0.0, 0.0, 0.1), speed=0.10, leader=make_leader(snaps[2])), ref, 0.05)
+        self.assertEqual(d1_after_reset['leader_dt_s'], 0.0)
+        self.assertEqual(d1_after_reset['phi_dot_10hz'], snaps[2][3])
+
 if __name__ == '__main__':
     unittest.main()

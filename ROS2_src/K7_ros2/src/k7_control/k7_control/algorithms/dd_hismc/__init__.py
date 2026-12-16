@@ -44,6 +44,7 @@ class HismcController:
         self.eta = float(self.p.get('eta_margin', 0.02))
         self.theta_max = float(self.p.get('theta_max', 0.45))
         self.offset_mode = int(self.p.get('offset_mode', 1))
+        self.slot_yaw_rate_mode = int(self.p.get('slot_yaw_rate_mode', 0))
         self.accel_limit = float(self.p.get('accel_limit', 0.60))
         self.disturb_amp = float(self.p.get('disturb_amp', 0.0))
         self.disturb_freq = float(self.p.get('disturb_freq', 0.25))
@@ -86,6 +87,7 @@ class HismcController:
         self.int_Me = np.zeros(4, dtype=float)
         self.v_prev = 0.0
         self.w_prev = 0.0
+        self.leader_hist = {}
 
     def _disturbance(self) -> np.ndarray:
         if (self.disturb_role_mask & (1 << self.role)) == 0:
@@ -126,12 +128,46 @@ class HismcController:
                 'ax_nom': 0.0,
                 'ay_nom': 0.0,
                 'sat_flag': 0,
+                'leader_stamp': 0.0,
+                'leader_v': 0.0,
+                'leader_w': 0.0,
+                'leader_yaw': 0.0,
+                'leader_dt_s': 0.0,
+                'slot_yaw': 0.0,
+                'slot_yaw_rate_used': 0.0,
+                'phi_dot_10hz': 0.0,
+                'phi_dot_cross_10hz': 0.0,
+                'lc_w_minus_phidot_10hz': 0.0,
+                'vc_des_x': 0.0,
+                'vc_des_y': 0.0,
             }
 
         xi = hand_state(pose, v_meas, w_meas, self.lc)
         is_follower = (self.role > 0) or ('leader' in observation and observation['leader'] is not None)
+        target_diag = {
+            'leader_stamp': 0.0,
+            'leader_v': 0.0,
+            'leader_w': 0.0,
+            'leader_yaw': 0.0,
+            'leader_dt_s': 0.0,
+            'slot_yaw': 0.0,
+            'slot_yaw_rate_used': 0.0,
+            'phi_dot_10hz': 0.0,
+            'phi_dot_cross_10hz': 0.0,
+            'lc_w_minus_phidot_10hz': 0.0,
+            'vc_des_x': 0.0,
+            'vc_des_y': 0.0,
+        }
         if is_follower:
-            xi_des, u_ff, v_ref = eval_follower_target(observation, reference, self.lc, self.offset_mode)
+            xi_des, u_ff, v_ref = eval_follower_target(
+                observation,
+                reference,
+                self.lc,
+                self.offset_mode,
+                slot_yaw_rate_mode=self.slot_yaw_rate_mode,
+                leader_hist=self.leader_hist,
+                diag=target_diag,
+            )
         else:
             xi_des, u_ff, v_ref = eval_leader_reference(observation, reference, self.lc)
 
@@ -248,5 +284,6 @@ class HismcController:
             'ax_nom': float(u_nom_pub[0]),
             'ay_nom': float(u_nom_pub[1]),
             'sat_flag': int(sat_flag),
+            **target_diag,
         }
         return v_out, w_out, debug

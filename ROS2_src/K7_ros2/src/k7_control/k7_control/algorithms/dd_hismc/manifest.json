@@ -83,6 +83,14 @@
       "max": 1,
       "default": 1
     },
+    "slot_yaw_rate_mode": {
+      "type": "integer",
+      "label": "槽位切向角速度模式(0主车omega近似/1基于10Hz快照未平滑后向差分phi_dot)",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
     "accel_limit": {
       "type": "number",
       "label": "虚拟加速度上限",

@@ -83,10 +83,19 @@ def eval_leader_reference(obs: dict, ref: dict, lc: float) -> tuple[np.ndarray, 
     return xi_ref, np.zeros(2, dtype=float), v_ref
 
 
-def eval_follower_target(obs: dict, ref: dict, lc: float, offset_mode: int) -> tuple[np.ndarray, np.ndarray, float]:
+def eval_follower_target(
+    obs: dict,
+    ref: dict,
+    lc: float,
+    offset_mode: int,
+    slot_yaw_rate_mode: int = 0,
+    leader_hist: dict | None = None,
+    diag: dict | None = None,
+) -> tuple[np.ndarray, np.ndarray, float]:
     """Compute desired 4D follower hand-point state, leader nominal accel u_l, and leader speed."""
     leader = obs.get('leader')
     if leader is not None:
+        t_l = float(leader.get('stamp', 0.0))
         lx, ly, lyaw = leader['pose']
         lv = float(leader['speed'])
         lw = float(leader['yaw_rate'])
@@ -103,19 +112,116 @@ def eval_follower_target(obs: dict, ref: dict, lc: float, offset_mode: int) -> t
             slot_yaw = math.atan2(slot_vel[1], slot_vel[0]) if slot_speed > 0.02 else lyaw
             cs, ss = math.cos(slot_yaw), math.sin(slot_yaw)
             pc_des = slot_axle + np.array([lc * cs, lc * ss], dtype=float)
-            vc_des = slot_vel + np.array([-lc * lw * ss, lc * lw * cs], dtype=float)
+
+            # Unsmoothed backward finite difference of 10 Hz leader snapshot slot_vel / slot_yaw
+            if leader_hist is None:
+                phi_dot = lw
+                phi_dot_cross = lw
+                dt_l = 0.0
+            elif 'stamp' not in leader_hist:
+                phi_dot = lw
+                phi_dot_cross = lw
+                dt_l = 0.0
+                leader_hist['stamp'] = t_l
+                leader_hist['slot_vel'] = slot_vel.copy()
+                leader_hist['slot_speed'] = slot_speed
+                leader_hist['slot_yaw'] = slot_yaw
+                leader_hist['phi_dot'] = phi_dot
+                leader_hist['phi_dot_cross'] = phi_dot_cross
+                leader_hist['dt_leader'] = dt_l
+            else:
+                prev_stamp = float(leader_hist['stamp'])
+                if t_l > prev_stamp + 1e-6:
+                    dt_l = t_l - prev_stamp
+                    prev_slot_vel = leader_hist['slot_vel']
+                    prev_slot_speed = float(leader_hist['slot_speed'])
+                    prev_slot_yaw = float(leader_hist['slot_yaw'])
+                    if slot_speed > 0.02 and prev_slot_speed > 0.02:
+                        a_slot_bwd = (slot_vel - prev_slot_vel) / dt_l
+                        phi_dot_cross = float(
+                            (slot_vel[0] * a_slot_bwd[1] - slot_vel[1] * a_slot_bwd[0])
+                            / max(slot_speed ** 2, 1e-12)
+                        )
+                        phi_dot_angle = float(wrap(slot_yaw - prev_slot_yaw) / dt_l)
+                        phi_dot = phi_dot_angle
+                    else:
+                        phi_dot = lw
+                        phi_dot_cross = lw
+                    leader_hist['stamp'] = t_l
+                    leader_hist['slot_vel'] = slot_vel.copy()
+                    leader_hist['slot_speed'] = slot_speed
+                    leader_hist['slot_yaw'] = slot_yaw
+                    leader_hist['phi_dot'] = phi_dot
+                    leader_hist['phi_dot_cross'] = phi_dot_cross
+                    leader_hist['dt_leader'] = dt_l
+                else:
+                    phi_dot = float(leader_hist['phi_dot'])
+                    phi_dot_cross = float(leader_hist['phi_dot_cross'])
+                    dt_l = float(leader_hist['dt_leader'])
+
+            if slot_yaw_rate_mode == 1:
+                slot_yaw_rate_used = phi_dot
+                vc_des = slot_vel + np.array([-lc * phi_dot * ss, lc * phi_dot * cs], dtype=float)
+            else:
+                slot_yaw_rate_used = lw
+                vc_des = slot_vel + np.array([-lc * lw * ss, lc * lw * cs], dtype=float)
             xi_des = np.concatenate([pc_des, vc_des])
+            if diag is not None:
+                diag.update({
+                    'leader_stamp': t_l,
+                    'leader_v': lv,
+                    'leader_w': lw,
+                    'leader_yaw': float(lyaw),
+                    'leader_dt_s': float(dt_l),
+                    'slot_yaw': float(slot_yaw),
+                    'slot_yaw_rate_used': float(slot_yaw_rate_used),
+                    'phi_dot_10hz': float(phi_dot),
+                    'phi_dot_cross_10hz': float(phi_dot_cross),
+                    'lc_w_minus_phidot_10hz': float(lc * (lw - phi_dot)),
+                    'vc_des_x': float(vc_des[0]),
+                    'vc_des_y': float(vc_des[1]),
+                })
         else:
             # Strict inertial constant offset (Ah_fl = 0)
             xi_l = hand_state((lx, ly, lyaw), lv, lw, lc)
             off_p = np.array([-gap, lat], dtype=float)
             off_v = np.zeros(2, dtype=float)
             xi_des = xi_l + np.concatenate([off_p, off_v])
+            if diag is not None:
+                diag.update({
+                    'leader_stamp': t_l,
+                    'leader_v': lv,
+                    'leader_w': lw,
+                    'leader_yaw': float(lyaw),
+                    'leader_dt_s': 0.0,
+                    'slot_yaw': float(lyaw),
+                    'slot_yaw_rate_used': lw,
+                    'phi_dot_10hz': lw,
+                    'phi_dot_cross_10hz': lw,
+                    'lc_w_minus_phidot_10hz': 0.0,
+                    'vc_des_x': float(xi_des[2]),
+                    'vc_des_y': float(xi_des[3]),
+                })
         accel = leader.get('accel')
         u_l = np.array(accel, dtype=float) if accel is not None else np.zeros(2, dtype=float)
         return xi_des, u_l, lv
 
     # Fallback when leader_state is unavailable (e.g. unit test using path only)
+    if diag is not None:
+        diag.update({
+            'leader_stamp': 0.0,
+            'leader_v': 0.0,
+            'leader_w': 0.0,
+            'leader_yaw': 0.0,
+            'leader_dt_s': 0.0,
+            'slot_yaw': 0.0,
+            'slot_yaw_rate_used': 0.0,
+            'phi_dot_10hz': 0.0,
+            'phi_dot_cross_10hz': 0.0,
+            'lc_w_minus_phidot_10hz': 0.0,
+            'vc_des_x': 0.0,
+            'vc_des_y': 0.0,
+        })
     return eval_leader_reference(obs, ref, lc)
 
 
