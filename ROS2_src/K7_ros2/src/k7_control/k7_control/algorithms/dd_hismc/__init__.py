@@ -47,6 +47,9 @@ class HismcController:
         self.accel_limit = float(self.p.get('accel_limit', 0.60))
         self.disturb_amp = float(self.p.get('disturb_amp', 0.0))
         self.disturb_freq = float(self.p.get('disturb_freq', 0.25))
+        self.disturb_t_start = float(self.p.get('disturb_t_start', 0.0))
+        self.disturb_t_end = float(self.p.get('disturb_t_end', 10000.0))
+        self.anti_windup = bool(int(self.p.get('anti_windup', 1)))
         self.track = float(self.p.get('track', 0.329))
         self.wheel_limit = float(self.p.get('wheel_limit', 0.35))
         self.max_angular = float(self.p.get('max_angular', 1.2))
@@ -78,13 +81,13 @@ class HismcController:
         self.initialized = False
         self.elapsed = 0.0
         self.e0 = np.zeros(4, dtype=float)
-        self.e_prev = np.zeros(4, dtype=float)
+        self.rhs_prev = np.zeros(4, dtype=float)
         self.int_Me = np.zeros(4, dtype=float)
         self.v_prev = 0.0
         self.w_prev = 0.0
 
     def _disturbance(self) -> np.ndarray:
-        if self.disturb_amp <= 0.0:
+        if self.disturb_amp <= 0.0 or not (self.disturb_t_start <= self.elapsed <= self.disturb_t_end):
             return np.zeros(2, dtype=float)
         # Role-dependent phase ensures non-zero relative disturbance d_lf = gamma_f - gamma_l.
         phase = self.role * (2.0 * math.pi / 3.0)
@@ -131,19 +134,45 @@ class HismcController:
 
         e_curr = xi - xi_des
         ff_term = u_ff if self.enable_ff else np.zeros(2, dtype=float)
+        u_lin = ff_term + self.K @ e_curr
+
+        if is_follower:
+            delta_u_sat = np.zeros(2, dtype=float)
+            if self.anti_windup:
+                _, _, u_lin_eff, lin_sat = accel_to_diff_drive(
+                    u_lin,
+                    pose,
+                    v_meas,
+                    w_meas,
+                    self.v_prev,
+                    self.w_prev,
+                    dt,
+                    speed_limit,
+                    v_ref,
+                    self.lc,
+                    self.track,
+                    self.wheel_limit,
+                    self.max_angular,
+                    self.accel_limit,
+                )
+                if lin_sat != 0:
+                    delta_u_sat = u_lin_eff - u_lin
+            rhs_curr = self.M_hat @ e_curr + self.B_dd @ delta_u_sat
+        else:
+            rhs_curr = np.zeros(4, dtype=float)
 
         if not self.initialized:
             self.initialized = True
             self.elapsed = 0.0
             self.e0 = e_curr.copy()
-            self.e_prev = e_curr.copy()
+            self.rhs_prev = rhs_curr.copy()
             self.int_Me = np.zeros(4, dtype=float)
         else:
             self.elapsed += dt
             if is_follower:
-                # Trapezoidal integration of M_hat @ e_lf
-                self.int_Me += 0.5 * dt * (self.M_hat @ self.e_prev + self.M_hat @ e_curr)
-            self.e_prev = e_curr.copy()
+                # Trapezoidal integration of M_hat @ e_lf (+ known actuator saturation deficit when saturated)
+                self.int_Me += 0.5 * dt * (self.rhs_prev + rhs_curr)
+            self.rhs_prev = rhs_curr.copy()
 
         s_f = np.zeros(2, dtype=float)
         u_ism = np.zeros(2, dtype=float)
@@ -172,7 +201,7 @@ class HismcController:
                         u_ism = -theta_f * (s_f / ns)
 
         # Nominal command broadcast to followers does NOT include unknown matched disturbance.
-        u_nom = ff_term + self.K @ e_curr + u_ism
+        u_nom = u_lin + u_ism
         gamma_inj = self._disturbance()
         u_exec = u_nom + gamma_inj
 

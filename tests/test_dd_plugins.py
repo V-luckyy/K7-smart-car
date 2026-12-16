@@ -110,6 +110,19 @@ class DataDrivenPluginTests(unittest.TestCase):
         ctrl.reset()
         self.assertFalse(ctrl.initialized)
 
+        # Disturbance time-window gating must be zero outside [t_start, t_end] and active inside.
+        w_ctrl = plugins.implementation('dd_hismc')(dict(
+            role=0, disturb_amp=0.10, disturb_t_start=0.10, disturb_t_end=0.25
+        ))
+        _, _, dw0 = w_ctrl.step(self._obs(speed=0.10), self._ref(speed_limit=0.15), 0.05)  # t=0.00
+        self.assertEqual(abs(dw0['disturb_x']) + abs(dw0['disturb_y']), 0.0)
+        w_ctrl.step(self._obs(speed=0.10), self._ref(speed_limit=0.15), 0.05)              # t=0.05
+        _, _, dw2 = w_ctrl.step(self._obs(speed=0.10), self._ref(speed_limit=0.15), 0.05)  # t=0.10
+        self.assertGreater(abs(dw2['disturb_x']) + abs(dw2['disturb_y']), 0.0)
+        for _ in range(4):
+            _, _, dw_end = w_ctrl.step(self._obs(speed=0.10), self._ref(speed_limit=0.15), 0.05)  # up to t=0.30
+        self.assertEqual(abs(dw_end['disturb_x']) + abs(dw_end['disturb_y']), 0.0)
+
 
 if __name__ == '__main__':
     unittest.main()

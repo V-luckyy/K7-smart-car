@@ -175,7 +175,9 @@ def accel_to_diff_drive(
         sat_flag |= 4
     if not finite(v_out, w_out):
         return 0.0, 0.0, np.zeros(2, dtype=float), sat_flag | 16
-    return float(v_out), float(w_out), u_clipped, sat_flag
+    vc_out = np.array([v_out * c - lc * w_out * s, v_out * s + lc * w_out * c], dtype=float)
+    u_effective = (vc_out - vc_base) / dt
+    return float(v_out), float(w_out), u_effective, sat_flag
 
 
 def load_gain_bundle(gain_file: str, default_path: Path | None = None) -> dict:

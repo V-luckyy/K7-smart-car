@@ -106,6 +106,30 @@
       "min": 0.0,
       "max": 2.0,
       "default": 0.25
+    },
+    "disturb_t_start": {
+      "type": "number",
+      "label": "扰动注入起始时刻",
+      "unit": "s",
+      "min": 0.0,
+      "max": 1000.0,
+      "default": 0.0
+    },
+    "disturb_t_end": {
+      "type": "number",
+      "label": "扰动注入结束时刻",
+      "unit": "s",
+      "min": 0.0,
+      "max": 10000.0,
+      "default": 10000.0
+    },
+    "anti_windup": {
+      "type": "integer",
+      "label": "启用饱和段积分滑模抗饱和",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 1
     }
   }
 }
