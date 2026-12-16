@@ -49,6 +49,7 @@ class HismcController:
         self.disturb_freq = float(self.p.get('disturb_freq', 0.25))
         self.disturb_t_start = float(self.p.get('disturb_t_start', 0.0))
         self.disturb_t_end = float(self.p.get('disturb_t_end', 10000.0))
+        self.disturb_role_mask = int(self.p.get('disturb_role_mask', 7))
         self.anti_windup = bool(int(self.p.get('anti_windup', 1)))
         self.track = float(self.p.get('track', 0.329))
         self.wheel_limit = float(self.p.get('wheel_limit', 0.35))
@@ -87,6 +88,8 @@ class HismcController:
         self.w_prev = 0.0
 
     def _disturbance(self) -> np.ndarray:
+        if (self.disturb_role_mask & (1 << self.role)) == 0:
+            return np.zeros(2, dtype=float)
         if self.disturb_amp <= 0.0 or not (self.disturb_t_start <= self.elapsed <= self.disturb_t_end):
             return np.zeros(2, dtype=float)
         # Role-dependent phase ensures non-zero relative disturbance d_lf = gamma_f - gamma_l.

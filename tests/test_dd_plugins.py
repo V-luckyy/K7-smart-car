@@ -124,5 +124,85 @@ class DataDrivenPluginTests(unittest.TestCase):
         self.assertEqual(abs(dw_end['disturb_x']) + abs(dw_end['disturb_y']), 0.0)
 
 
+    def test_hismc_disturb_role_mask_isolation_and_theta_invariance(self):
+        leader_obs = dict(
+            stamp=1.0,
+            pose=(0.8, 0.0, 0.0),
+            speed=0.15,
+            yaw_rate=0.05,
+            accel=(0.02, 0.01),
+            slot=(0.9, 0.5),
+            event_seq=1,
+            tx_reason=1,
+        )
+        base_params = dict(
+            enable_ism=1,
+            enable_ff=1,
+            boundary_layer=0.05,
+            disturb_amp=0.08,
+            disturb_freq=0.25,
+            disturb_t_start=0.0,
+            disturb_t_end=150.0,
+            theta_max=0.35,
+            accel_limit=0.50,
+            offset_mode=1,
+        )
+        # Validate parameter bounds through manifest check_params
+        spec = plugins.catalog()['dd_hismc']
+        for valid_mask in (0, 1, 6, 7):
+            checked = plugins.check_params(spec, dict(disturb_role_mask=valid_mask))
+            self.assertEqual(checked['disturb_role_mask'], valid_mask)
+        with self.assertRaises(ValueError):
+            plugins.check_params(spec, dict(disturb_role_mask=8))
+        with self.assertRaises(ValueError):
+            plugins.check_params(spec, dict(disturb_role_mask=-1))
+
+        # Helper to run 2 steps so elapsed > 0 and phase is tested at both t=0 and t=0.05
+        def run_role(role, mask):
+            p = dict(base_params, role=role, disturb_role_mask=mask)
+            ctrl = plugins.implementation('dd_hismc')(p)
+            obs1 = self._obs(pose=(0.0, 0.0, 0.0), speed=0.10, stamp=1.0, leader=(leader_obs if role > 0 else None))
+            obs2 = self._obs(pose=(0.01, -0.02, 0.01), speed=0.12, stamp=1.05, leader=(leader_obs if role > 0 else None))
+            _, _, d1 = ctrl.step(obs1, self._ref(speed_limit=0.30), 0.05)
+            _, _, d2 = ctrl.step(obs2, self._ref(speed_limit=0.30), 0.05)
+            return d1, d2
+
+        # Baseline full injection (mask=7)
+        d_full = {r: run_role(r, 7) for r in (0, 1, 2)}
+
+        # Case 1: disturb_role_mask=1 (leader-only: role=0 active, role=1,2 strictly zero, theta_f bitwise identical)
+        for r in (0, 1, 2):
+            d1, d2 = run_role(r, 1)
+            f1, f2 = d_full[r]
+            self.assertEqual(d1['theta_f'], f1['theta_f'])
+            self.assertEqual(d2['theta_f'], f2['theta_f'])
+            if r == 0:
+                self.assertEqual(d1['disturb_x'], f1['disturb_x'])
+                self.assertEqual(d1['disturb_y'], f1['disturb_y'])
+                self.assertEqual(d2['disturb_x'], f2['disturb_x'])
+                self.assertEqual(d2['disturb_y'], f2['disturb_y'])
+                self.assertAlmostEqual(math.hypot(d2['disturb_x'], d2['disturb_y']), 0.08, places=12)
+            else:
+                self.assertEqual((d1['disturb_x'], d1['disturb_y']), (0.0, 0.0))
+                self.assertEqual((d2['disturb_x'], d2['disturb_y']), (0.0, 0.0))
+
+        # Case 2: disturb_role_mask=6 (followers-only: role=0 strictly zero, role=1,2 keep 120/240 deg phase & bitwise theta_f)
+        for r in (0, 1, 2):
+            d1, d2 = run_role(r, 6)
+            f1, f2 = d_full[r]
+            self.assertEqual(d1['theta_f'], f1['theta_f'])
+            self.assertEqual(d2['theta_f'], f2['theta_f'])
+            if r == 0:
+                self.assertEqual((d1['disturb_x'], d1['disturb_y']), (0.0, 0.0))
+                self.assertEqual((d2['disturb_x'], d2['disturb_y']), (0.0, 0.0))
+            else:
+                self.assertEqual(d1['disturb_x'], f1['disturb_x'])
+                self.assertEqual(d1['disturb_y'], f1['disturb_y'])
+                self.assertEqual(d2['disturb_x'], f2['disturb_x'])
+                self.assertEqual(d2['disturb_y'], f2['disturb_y'])
+                expected_ang = 2.0 * math.pi * 0.25 * 0.05 + r * (2.0 * math.pi / 3.0)
+                self.assertAlmostEqual(d2['disturb_x'], 0.08 * math.sin(expected_ang), places=12)
+                self.assertAlmostEqual(d2['disturb_y'], 0.08 * math.cos(expected_ang), places=12)
+
 if __name__ == '__main__':
     unittest.main()

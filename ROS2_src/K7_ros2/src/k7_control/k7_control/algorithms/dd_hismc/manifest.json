@@ -123,6 +123,14 @@
       "max": 10000.0,
       "default": 10000.0
     },
+    "disturb_role_mask": {
+      "type": "integer",
+      "label": "按角色扰动注入位掩码(bit0主车/bit1从车1/bit2从车2)",
+      "unit": "",
+      "min": 0,
+      "max": 7,
+      "default": 7
+    },
     "anti_windup": {
       "type": "integer",
       "label": "启用饱和段积分滑模抗饱和",
