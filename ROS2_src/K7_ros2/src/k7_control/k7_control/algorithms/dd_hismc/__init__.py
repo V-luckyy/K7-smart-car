@@ -45,6 +45,8 @@ class HismcController:
         self.theta_max = float(self.p.get('theta_max', 0.45))
         self.offset_mode = int(self.p.get('offset_mode', 1))
         self.slot_yaw_rate_mode = int(self.p.get('slot_yaw_rate_mode', 0))
+        self.kinematic_rot_comp = bool(int(self.p.get('kinematic_rot_comp', 0)))
+        self.slot_yaw_mode = int(self.p.get('slot_yaw_mode', 0))
         self.accel_limit = float(self.p.get('accel_limit', 0.60))
         self.disturb_amp = float(self.p.get('disturb_amp', 0.0))
         self.disturb_freq = float(self.p.get('disturb_freq', 0.25))
@@ -167,6 +169,7 @@ class HismcController:
                 slot_yaw_rate_mode=self.slot_yaw_rate_mode,
                 leader_hist=self.leader_hist,
                 diag=target_diag,
+                slot_yaw_mode=self.slot_yaw_mode,
             )
         else:
             xi_des, u_ff, v_ref = eval_leader_reference(observation, reference, self.lc)
@@ -193,6 +196,7 @@ class HismcController:
                     self.wheel_limit,
                     self.max_angular,
                     self.accel_limit,
+                    rot_comp=self.kinematic_rot_comp,
                 )
                 if lin_sat != 0:
                     delta_u_sat = u_lin_eff - u_lin
@@ -259,6 +263,7 @@ class HismcController:
             self.wheel_limit,
             self.max_angular,
             self.accel_limit,
+            rot_comp=self.kinematic_rot_comp,
         )
         self.v_prev, self.w_prev = v_out, w_out
 

@@ -114,6 +114,22 @@
       "min": 0,
       "max": 1,
       "default": 1
+    },
+    "kinematic_rot_comp": {
+      "type": "integer",
+      "label": "在线底盘映射旋转项补偿(0原版/1扣除v*w并补Lc*w^2)",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 0
+    },
+    "slot_yaw_mode": {
+      "type": "integer",
+      "label": "前置点槽位切向角模式(0瞬时速度方向atan2/1锚定槽位路径几何切向)",
+      "unit": "",
+      "min": 0,
+      "max": 1,
+      "default": 0
     }
   }
 }

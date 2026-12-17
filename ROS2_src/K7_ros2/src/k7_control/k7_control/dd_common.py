@@ -91,6 +91,7 @@ def eval_follower_target(
     slot_yaw_rate_mode: int = 0,
     leader_hist: dict | None = None,
     diag: dict | None = None,
+    slot_yaw_mode: int = 0,
 ) -> tuple[np.ndarray, np.ndarray, float]:
     """Compute desired 4D follower hand-point state, leader nominal accel u_l, and leader speed."""
     leader = obs.get('leader')
@@ -110,6 +111,17 @@ def eval_follower_target(
             ], dtype=float)
             slot_speed = float(np.linalg.norm(slot_vel))
             slot_yaw = math.atan2(slot_vel[1], slot_vel[0]) if slot_speed > 0.02 else lyaw
+            if slot_yaw_mode == 1:
+                path = ref.get('path') or []
+                if len(path) >= 2:
+                    try:
+                        (p_dist, _, p_heading, _, _), _ = _project_with_point(
+                            path, float(slot_axle[0]), float(slot_axle[1])
+                        )
+                        if finite(p_dist, p_heading) and p_dist < 0.25:
+                            slot_yaw = float(p_heading)
+                    except ValueError:
+                        pass
             cs, ss = math.cos(slot_yaw), math.sin(slot_yaw)
             pc_des = slot_axle + np.array([lc * cs, lc * ss], dtype=float)
 
@@ -241,6 +253,7 @@ def accel_to_diff_drive(
     max_angular: float,
     accel_limit: float,
     blend: float = 0.25,
+    rot_comp: bool = False,
 ) -> tuple[float, float, np.ndarray, int]:
     """Integrate clipped planar acceleration into forward-only differential-drive (v, w)."""
     sat_flag = 0
@@ -253,13 +266,22 @@ def accel_to_diff_drive(
 
     psi = pose[2]
     c, s = math.cos(psi), math.sin(psi)
-    vc_meas = np.array([v_meas * c - lc * w_meas * s, v_meas * s + lc * w_meas * c], dtype=float)
-    vc_prev = np.array([v_prev_cmd * c - lc * w_prev_cmd * s, v_prev_cmd * s + lc * w_prev_cmd * c], dtype=float)
-    vc_base = (1.0 - blend) * vc_meas + blend * vc_prev
-    vc_cmd = vc_base + u_clipped * dt
-
-    v_raw = float(c * vc_cmd[0] + s * vc_cmd[1])
-    w_raw = float((-s * vc_cmd[0] + c * vc_cmd[1]) / lc)
+    v_base = (1.0 - blend) * v_meas + blend * v_prev_cmd
+    w_base = (1.0 - blend) * w_meas + blend * w_prev_cmd
+    if rot_comp:
+        # Exact body-frame hand-point acceleration inverse:
+        # a_par = dv/dt - lc * w^2, a_perp = lc * dw/dt + v * w
+        a_par = float(c * u_clipped[0] + s * u_clipped[1])
+        a_perp = float(-s * u_clipped[0] + c * u_clipped[1])
+        v_raw = float(v_base + (a_par + lc * (w_base ** 2)) * dt)
+        w_raw = float(w_base + ((a_perp - v_base * w_base) / lc) * dt)
+    else:
+        vc_meas = np.array([v_meas * c - lc * w_meas * s, v_meas * s + lc * w_meas * c], dtype=float)
+        vc_prev = np.array([v_prev_cmd * c - lc * w_prev_cmd * s, v_prev_cmd * s + lc * w_prev_cmd * c], dtype=float)
+        vc_base = (1.0 - blend) * vc_meas + blend * vc_prev
+        vc_cmd = vc_base + u_clipped * dt
+        v_raw = float(c * vc_cmd[0] + s * vc_cmd[1])
+        w_raw = float((-s * vc_cmd[0] + c * vc_cmd[1]) / lc)
 
     # Prevent forward_only wheel clamp from zeroing angular correction or blocking synchronized departure.
     v_floor = min(0.015, speed_limit) if speed_limit > 1e-4 else 0.0
@@ -281,8 +303,18 @@ def accel_to_diff_drive(
         sat_flag |= 4
     if not finite(v_out, w_out):
         return 0.0, 0.0, np.zeros(2, dtype=float), sat_flag | 16
-    vc_out = np.array([v_out * c - lc * w_out * s, v_out * s + lc * w_out * c], dtype=float)
-    u_effective = (vc_out - vc_base) / dt
+    if rot_comp:
+        dv_eff = (v_out - v_base) / dt
+        dw_eff = (w_out - w_base) / dt
+        a_par_eff = dv_eff - lc * (w_base ** 2)
+        a_perp_eff = lc * dw_eff + v_base * w_base
+        u_effective = np.array([
+            c * a_par_eff - s * a_perp_eff,
+            s * a_par_eff + c * a_perp_eff,
+        ], dtype=float)
+    else:
+        vc_out = np.array([v_out * c - lc * w_out * s, v_out * s + lc * w_out * c], dtype=float)
+        u_effective = (vc_out - vc_base) / dt
     return float(v_out), float(w_out), u_effective, sat_flag
 
 

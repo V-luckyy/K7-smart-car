@@ -37,6 +37,8 @@ class DetmController:
         self.accel_limit = float(self.p.get('accel_limit', 0.60))
         self.offset_mode = int(self.p.get('offset_mode', 1))
         self.enable_ref_ff = bool(int(self.p.get('enable_ref_ff', 1)))
+        self.kinematic_rot_comp = bool(int(self.p.get('kinematic_rot_comp', 0)))
+        self.slot_yaw_mode = int(self.p.get('slot_yaw_mode', 0))
         self.track = float(self.p.get('track', 0.329))
         self.wheel_limit = float(self.p.get('wheel_limit', 0.35))
         self.max_angular = float(self.p.get('max_angular', 1.2))
@@ -88,7 +90,7 @@ class DetmController:
         xi = hand_state(pose, v_meas, w_meas, self.lc)
         is_follower = (self.role > 0) or ('leader' in observation and observation['leader'] is not None)
         if is_follower:
-            xi_des, u_ff, v_ref = eval_follower_target(observation, reference, self.lc, self.offset_mode)
+            xi_des, u_ff, v_ref = eval_follower_target(observation, reference, self.lc, self.offset_mode, slot_yaw_mode=self.slot_yaw_mode)
         else:
             xi_des, u_ff, v_ref = eval_leader_reference(observation, reference, self.lc)
 
@@ -166,6 +168,7 @@ class DetmController:
             self.wheel_limit,
             self.max_angular,
             self.accel_limit,
+            rot_comp=self.kinematic_rot_comp,
         )
         self.v_prev, self.w_prev = v_out, w_out
 
