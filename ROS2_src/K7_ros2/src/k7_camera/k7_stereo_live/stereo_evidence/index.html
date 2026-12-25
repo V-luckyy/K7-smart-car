@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>K7 双目视觉 · 实时工作台</title>
+  <link rel="stylesheet" href="/view.css">
+  <script defer src="/view.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 42 30" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="40" height="22" rx="8"/><circle cx="12" cy="15" r="5"/><circle cx="30" cy="15" r="5"/></svg><h1>K7 双目视觉</h1></div>
+  <span id="state" role="status">正在连接</span>
+  <div class="tools">
+    <button id="pause" disabled>暂停画面</button>
+    <details id="menu">
+      <summary>保存数据　↓</summary>
+      <div>
+        <small id="exportHint">每次下载取最新一帧。暂停可锁定同一帧。</small>
+        <a href="/raw.png" download>左目原图 <span>PNG</span></a>
+        <a href="/depth.png" download>彩色深度图 <span>PNG</span></a>
+        <a href="/depth_m.npy" download>深度矩阵（米）<span>NPY</span></a>
+        <a href="/full.ply" download>全部有效点 <span>PLY</span></a>
+      </div>
+    </details>
+  </div>
+</header>
+<section class="metrics" aria-label="板端最近约一秒的统计">
+  <div title="每秒完成编码的预览帧数">输出帧率<strong id="fps">—</strong><small>FPS</small></div>
+  <div title="每秒包含有效深度的帧数">有效深度<strong id="valid">—</strong><small>FPS</small></div>
+  <div title="立体校正、匹配、筛选和三维计算">深度计算<strong id="compute">—</strong><small>ms</small></div>
+  <div title="不含传输、浏览器解码和显示">取帧至编码<strong id="latency">—</strong><small>ms</small></div>
+  <div>整板 CPU<strong id="cpu">—</strong><small>%</small></div>
+  <div>全图有效点<strong id="total">—</strong></div>
+</section>
+<main>
+  <article class="camera">
+    <div class="title"><h2>相机画面</h2><span id="cameraHint">物理左目 · 未校正</span><button id="rect">切换校正图</button></div>
+    <div class="image"><canvas id="left" width="560" height="315"></canvas></div>
+  </article>
+  <article class="depth">
+    <div class="title"><h2>实时深度</h2><span id="size">—</span><button id="guide" aria-pressed="true">取景框</button><button id="texture" aria-pressed="false">叠加纹理</button></div>
+    <div class="image"><canvas id="depth" width="560" height="315"></canvas><div id="box"></div></div>
+    <div class="scale"><span id="near">近</span><i></i><span id="far">远</span><span>黑色为无有效深度</span></div>
+  </article>
+  <article class="space" id="space">
+    <div class="title"><h2>三维点云</h2><span id="cloudInfo">等待深度数据</span>
+      <select id="stride" aria-label="点云预览密度"><option value="5">省流</option><option value="3" selected>均衡</option><option value="2">精细</option></select>
+      <button id="reset">复位</button><button id="expand">放大</button>
+    </div>
+    <div class="scene">
+      <canvas id="cloud" tabindex="0" aria-label="可旋转的彩色三维点云"></canvas>
+      <div id="message">正在接收首帧…</div>
+      <span id="mode"></span>
+      <span id="gesture">拖动旋转　滚轮缩放　右键拖动平移　双击复位</span>
+    </div>
+    <div class="readout">
+      <div>中央框深度中位数<strong id="distance">—</strong></div>
+      <div>框内有效覆盖<strong id="coverage">—</strong></div>
+      <small id="quality">覆盖率达到 70% 后显示距离</small>
+    </div>
+  </article>
+</main>
+<footer><span id="source">K7 · LRCP 2MV</span><span>点云取自校正左图与同帧深度，仅预览抽样。下载 PLY 包含全部有效点。</span></footer>
+<div id="notice" role="alert" hidden></div>
+</body>
+</html>

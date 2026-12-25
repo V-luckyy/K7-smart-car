@@ -1,0 +1,9 @@
+# Adaptive depth history. Camera and stereo matching settings are in final.yaml.
+max_gap_s: 0.24
+max_gray_delta: 12
+relative_depth: 0.025
+floor_m: 0.002
+max_delta_m: 0.030
+window: 10
+far_cap_m: 0.18
+growth: 0.125
