@@ -6,6 +6,8 @@
 
 ## 1. 坐标和网络前提
 
+编队前可逐车使用 [k7_stereo_live](../ROS2_src/K7_ros2/src/k7_camera/k7_stereo_live/README.md) 核对双目左右顺序和已知距离处的测距结果。退出预览后再启动该车的 ROS 相机节点。
+
 - 同一实验使用相同 `ROS_DOMAIN_ID`，每车不同 namespace；时钟必须同步，前车消息时效默认 0.5 s。namespace 只避免重名，不能对齐位置，也不是访问隔离。
 - 每车 odom 原点在本次串口桥启动时重置。配置 `task_manager.fleet_x / fleet_y / fleet_yaw` 表示本车 odom 原点在共同 `fleet_frame` 中的位姿。
 - 本地点变换为共同坐标：`p_fleet = R(fleet_yaw) * p_odom + (fleet_x, fleet_y)`。从车按本车变换的逆变换处理前车位置。

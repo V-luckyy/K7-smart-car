@@ -1,0 +1,8 @@
+# 本机运行参数由 K7_stereo_20261218 中的标定副本初始化。
+/stereo_evidence/left.yaml
+/stereo_evidence/right.yaml
+
+# 实时测试和对照实验输出
+/stereo_evidence/*.json
+/stereo_evidence/*.ply
+/stereo_evidence/*.npy

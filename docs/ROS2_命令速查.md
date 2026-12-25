@@ -146,6 +146,8 @@ ros2 node info /car1/command_guard
 
 ## 9. 停机采集与离线双目检查
 
+实时查看深度图和点云时，请按 [k7_stereo_live 启动步骤](../ROS2_src/K7_ros2/src/k7_camera/k7_stereo_live/README.md#live) 准备左右目标定文件并配置 SSH 转发。
+
 以下命令从 `~/Code/K7_ros2` 执行，先停止车辆 launch，避免占用相机。`--dev` 是核对后的 video 数字编号；左右图片与本车标定路径替换成实际位置。
 
 ```bash

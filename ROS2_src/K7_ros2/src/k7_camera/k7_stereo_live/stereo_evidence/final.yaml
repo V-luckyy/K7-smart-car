@@ -1,0 +1,71 @@
+capture:
+  eye_size:
+    value:
+    - 1920
+    - 1080
+    source: measured
+    reason: K7 LRCP stereo MJPG 3840x1080
+  left_half:
+    value: right
+    source: measured
+    reason: Physical left occlusion test
+  fourcc:
+    value: MJPG
+    source: measured
+    reason: V4L2 readback
+  fps:
+    value: 30
+    source: measured
+    reason: Requested camera mode, not output FPS
+depth:
+  scale:
+    value: 0.2916666666666667
+    source: derived
+    reason: Near bench, 15 cm target with margin
+  near_m:
+    value: 0.135
+    source: derived
+    reason: Near bench, 15 cm target with margin
+  far_m:
+    value: 4.0
+    source: derived
+    reason: Original bench depth range
+  block:
+    value: 5
+    source: derived
+    reason: Original SGBM setting
+  lr_px:
+    value: 1.0
+    source: derived
+    reason: Original consistency gate in matching pixels
+  confidence:
+    value: 128.0
+    source: derived
+    reason: Original WLS confidence gate
+  texture_window:
+    value: 21
+    source: derived
+    reason: Larger contrast support on captured box surfaces, with LR and WLS gates
+      intact
+  texture:
+    value: 9.0
+    source: derived
+    reason: Original contrast gate
+  filter:
+    value: wls
+    source: derived
+    reason: Retain WLS and independent left-right screening
+  normalize_exposure:
+    value: false
+    source: derived
+    reason: Same auto-exposure mode as reference
+  threads:
+    value: 4
+    source: derived
+    reason: 4 OpenCV threads on RK3576
+bench:
+  right_trim_px: 2.45
+  reference_size:
+  - 960
+  - 540
+  source: Lab at 960x540, 1.75 plus 0.70 px from 8 stereo pairs, checked on 10 new pairs.
