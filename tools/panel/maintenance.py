@@ -40,7 +40,7 @@ def options():
 
 def graph(car,ip):
     source=(WORKSPACE/'src/k7_control/k7_control/graph.py').read_text()
-    cmd=f'source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID={70+int(car[-1])} && exec python3 -'
+    cmd=f'source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID={70+int(car[-1])} && exec python3 - {car}'
     p=subprocess.run(['ssh',*options(),'kickpi@'+ip,'bash -c '+shlex.quote(cmd)],input=source,text=True,capture_output=True,timeout=9)
     if p.returncode:raise ValueError(p.stderr.strip()[-400:] or 'ROS 巡检失败')
     return json.loads(p.stdout)

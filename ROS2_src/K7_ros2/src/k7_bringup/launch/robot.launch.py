@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import yaml
 
@@ -37,8 +38,13 @@ def build(context):
         params = dict(config.get(executable, {}))
         params.update({k: common[k] for k in common_keys})
         params.update(extra or {})
+        # RCL parses an unquoted y as a boolean in the recorder's column list.
+        ros_args = []
+        if executable == 'experiment_recorder' and 'variables' in params:
+            ros_args = ['-p', 'variables:=' + json.dumps(params.pop('variables'))]
         nodes.append(Node(package=package, executable=executable, name=executable,
-            namespace=namespace, parameters=[params], remappings=remappings or [], output='screen'))
+            namespace=namespace, parameters=[params], ros_arguments=ros_args,
+            remappings=remappings or [], output='screen'))
 
     node('k7_bringup', 'serial_bridge', dict(base_frame=base, odom_frame=odom, imu_frame=prefix+'gyro_link'),
          remappings=[('/tf', 'tf'), ('/tf_static', 'tf_static')])

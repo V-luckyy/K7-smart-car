@@ -12,13 +12,40 @@ all('[data-halt]').forEach(b=>b.onclick=async()=>{
 });
 all('[data-view]').forEach(b=>b.onclick=()=>{
   view=b.dataset.view;graphToken++;graphKey='';
-  for(const k of ['lab','inspect','deploy'])$(k+'View').hidden=view!==k;
+  history.replaceState(null,'',view==='cal'?'#calibration':location.pathname);
+  for(const k of ['lab','cal','inspect','deploy'])$(k+'View').hidden=view!==k;
+  if(view==='cal'){
+    if(!locked)selectCar();
+    updateCalibration();
+  }
+  if(view==='inspect'&&locked&&!state.cars[$('inspectCar').value])$('inspectCar').value=Object.keys(state.cars)[0];
   all('[data-view]').forEach(x=>x.setAttribute('aria-pressed',x===b));
   if(view==='inspect')refreshGraph();if(view==='deploy'){
     refreshDeployment();request('/source').then(src=>{$('sourceHash').textContent='待部署快照：'+src.digest;}).catch(e=>{$('sourceHash').textContent=e.message;});
   }if(view==='lab')draw();
 });
+let graphSnapshot=null, sampledAt=0;
+const signalKeys={'odom':'odom','cmd_vel':'cmd','task/status':'task','control/status':'control','battery/voltage':'battery'};
+function renderSignals(){
+  if(view!=='inspect')return;
+  const car=$('inspectCar').value;
+  const d=locked?state.cars[car]:graphSnapshot?.sample;
+  const age=locked?d?.age:(performance.now()-sampledAt)/1000;
+  const n=v=>Number.isFinite(v)?v.toFixed(3):'—';
+  const guard={'0':'空闲','1':'遥控','2':'自动控制',HOLD:'停车锁定'};
+  const taskName={IDLE:'空闲',FOLLOW_PATH:'循迹',FOLLOW_LEADER:'跟随',STOPPING:'停车中',FAULT:'故障',MANUAL:'遥控'};
+  const values={odom:d&&'('+n(d.x)+', '+n(d.y)+') m · '+n(d.v)+' m/s · '+n(d.w)+' rad/s',
+    cmd:d?.cmd&&n(d.cmd[0])+' m/s · '+n(d.cmd[1])+' rad/s',task:taskName[d?.task]||d?.task,
+    control:guard[d?.guard]||d?.guard,battery:d?.battery?.toFixed(2)+' V'};
+  for(const el of all('[data-signal]')){
+    const k=el.dataset.signal,t=d?.ages?.[k],fresh=age!=null&&t!=null&&age+t<(locked?2:6);
+    el.textContent=fresh?values[k]||'—':t!=null?'已过期':'等待数据';
+    el.classList.toggle('fresh',fresh);
+  }
+}
 function paintGraph(nodes){
+  const filter=$('graphFilter').value.trim().toLowerCase();
+  const matches=str=>str.toLowerCase().includes(filter);
   const holder=$('graphData'),opened=new Set([...holder.querySelectorAll('details[open]')].map(e=>e.dataset.key));
   holder.replaceChildren();
   const topics={};
@@ -37,25 +64,50 @@ function paintGraph(nodes){
         }
       }
     }
-    entry(nlist,'node:'+name,name+(locked&&state.config?.mode==='sim'&&state.config?.task==='formation'&&!/^\/car[123]\//.test(name)?' · 共享':''),lines);
+    if(matches(name)||lines.some(matches))entry(nlist,'node:'+name,name+(locked&&state.config?.mode==='sim'&&state.config?.task==='formation'&&!/^\/car[123]\//.test(name)?' · 共享':''),lines);
   }
   const tlist=elem('section','');tlist.append(elem('h3','话题'));holder.append(tlist);
-  for(const [name,t] of Object.entries(topics).sort())entry(tlist,'topic:'+name,name,[[...t.types].join(', '),'发布：'+(t.publishers.join(', ')||'无'),'订阅：'+(t.subscribers.join(', ')||'无')]);
+  const flow=$('graphFlow');flow.replaceChildren();
+  const header=elem('div','');header.append(elem('b','发布节点'),elem('b','话题与最新数据'),elem('b','订阅节点'));flow.append(header);
+  const main=['control/reference','control/candidate','cmd_vel','odom','task/status','control/status','battery/voltage','perception/scan','fleet/state','fleet/leader_state'];
+  const short=name=>name.replace(/^\/(car[123]\/)?/,'');
+  let count=0;
+  for(const [name,t] of Object.entries(topics).sort((a,b)=>main.indexOf(short(a[0]))-main.indexOf(short(b[0])))){
+    const lines=[[...t.types].join(', '),'发布：'+(t.publishers.join(', ')||'无'),'订阅：'+(t.subscribers.join(', ')||'无')];
+    if(!matches(name)&&!lines.some(matches))continue;
+    entry(tlist,'topic:'+name,name,lines);
+    const topic=short(name);
+    if(!filter&&!main.includes(topic))continue;
+    const row=elem('div',''),mid=elem('strong',name);
+    if(signalKeys[topic]&&(!/^\/car[123]\//.test(name)||name.startsWith('/'+graphKey+'/'))){
+      const data=elem('span','');data.dataset.signal=signalKeys[topic];mid.append(data);
+    }
+    const ends=list=>elem('span',list.map(short).join(' · ')||'未发现');
+    row.append(ends(t.publishers),mid,ends(t.subscribers));flow.append(row);count++;
+  }
+  if(!count)flow.append(elem('p',filter?'无匹配的通信链路':'尚未发现 K7 控制与反馈话题'));
+  nlist.firstChild.textContent+=' · '+(nlist.childElementCount-1);
+  tlist.firstChild.textContent+=' · '+(tlist.childElementCount-1);
+  renderSignals();
+}
+$('graphFilter').oninput=()=>{if(graphSnapshot)paintGraph(graphSnapshot.nodes);};
+function clearGraph(){
+  graphSnapshot=null;$('graphData').replaceChildren();$('graphFlow').replaceChildren();
 }
 async function refreshGraph(){
   if(view!=='inspect'||graphPending||!state.token)return;
   const k=$('inspectCar').value,token=graphToken;graphPending=true;
-  $('scope').textContent=locked?'受控车辆：'+Object.keys(state.cars||{}).join('、')+' · 巡检只读':'独立只读巡检 · 当前无受控车辆';
-  if(graphKey!==k){$('graphData').replaceChildren();$('graphNote').textContent='正在发现 '+k+' 的 ROS 图…';graphKey=k;}
+  $('scope').textContent=(locked?'实验遥测每 0.5 秒刷新':'独立 SSH 只读采样')+' · 每 3 秒查询拓扑，默认展示主要链路，搜索可查看全部话题';
+  if(graphKey!==k){clearGraph();$('graphNote').textContent='正在发现 '+k+' 的 ROS 图…';graphKey=k;}
   try{
     const g=await request('/inspect',{car:k,ip:$('ip-'+k).value.trim()});
     if(token!==graphToken||view!=='inspect')return;
     $('graphNote').textContent=k+' · '+new Date(g.stamp*1000).toLocaleTimeString()+' · '+(Object.keys(g.nodes).length+' 个节点');
-    paintGraph(g.nodes);
-  }catch(e){if(token===graphToken){$('graphNote').textContent=k+' · 查询失败：'+e.message;$('graphData').replaceChildren();}}
+    graphSnapshot=g;sampledAt=performance.now();paintGraph(g.nodes);
+  }catch(e){if(token===graphToken){$('graphNote').textContent=k+' · 查询失败：'+e.message;clearGraph();}}
   finally{graphPending=false;if(token!==graphToken&&view==='inspect')refreshGraph();}
 }
-$('inspectCar').onchange=()=>{graphToken++;refreshGraph();};$('refreshGraph').onclick=refreshGraph;
+$('inspectCar').onchange=()=>{graphToken++;clearGraph();refreshGraph();};$('refreshGraph').onclick=refreshGraph;
 for(const k of cars){
   const label=elem('label',''),check=document.createElement('input'),ip=document.createElement('input');
   check.type='checkbox';check.checked=true;check.value=k;ip.type='text';ip.value=$('ip-'+k).value;ip.setAttribute('aria-label',k+' 部署地址');

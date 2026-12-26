@@ -48,7 +48,7 @@
 
 | 内容 | 入口 |
 |---|---|
-| 本地浏览器实验面板（Windows / Ubuntu） | [启动与操作](docs/ROS2_命令速查.md#k7-panel) · `tools/panel/start.sh` | · [部署、巡检、全队停车与算法接入](docs/K7_面板与算法接入.md)
+| 本地浏览器实验面板（Windows / Ubuntu） | [启动与操作](docs/ROS2_命令速查.md#k7-panel) · `tools/panel/start.sh` · [实车标定计划、ROS 通信图、部署与算法接入](docs/K7_面板与算法接入.md) |
 | 包、节点、接口、负载、扩展约束 | [架构手册](docs/K7_开发架构方案.md) |
 | 安装、标定、STM32、验收 | [上手指南](docs/K7_上手操作指南.md) |
 | 启动、路径、遥控、停车、日志、排错 | [命令速查](docs/ROS2_命令速查.md) |

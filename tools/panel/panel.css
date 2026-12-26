@@ -86,3 +86,41 @@ header{position:sticky;top:0;z-index:3}.bar{gap:10px}.bar nav{justify-content:ce
 @media(max-width:600px){.bar #wifi{max-width:82px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar .brand h1{display:none}.bar .network{gap:4px}.bar .pill{font-size:11px}}
 
 #sourceHash{overflow-wrap:anywhere;margin-bottom:12px}
+.console .cap,.calFields{flex-wrap:wrap}
+.calFields,.calFields label{display:flex;align-items:center;gap:9px;font-size:13px}
+.calFields label{white-space:nowrap;gap:5px;margin:0}
+.calFields input,#calMeasure input{border:1px solid #cbd9e3;border-radius:8px;padding:7px;background:#fff}
+#calIp{width:134px}#calBatch{width:78px}
+.console h3{font-size:16px;margin:14px 0 8px}
+#calSteps,#calResult{display:grid;grid-template-columns:repeat(auto-fit,minmax(144px,1fr));gap:9px;margin:12px 0}
+#calSteps button,#calResult div{border-radius:11px;text-align:left;background:#f5f8fb;border:1px solid transparent;padding:11px 14px;font-weight:600;font-size:14px}
+#calSteps [aria-pressed=true]{background:#edf5ff;color:#145cb0;border-color:#629ddf}
+#calSteps span{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.calStage{display:grid;grid-template-columns:25% 1fr;align-items:center;gap:20px;background:#f6f9fc;border:1px solid var(--border);border-radius:12px;padding:14px}
+.calStage svg{width:100%;max-height:175px;fill:#42627c;font-size:12px}
+.calStage ol{font-size:14px;padding-left:20px;line-height:1.8;margin:8px 0 12px}
+.calStage h3{margin:0}#calNote{font-size:13px;color:#205878;margin:7px 0 0}
+#calMeasure{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;align-items:end;gap:12px;margin:12px 0}
+#calMeasure label{margin:0;min-width:0;font-size:14px}
+#calMeasure input{display:block;width:100%;margin-top:5px}
+#calAuto,#calFit{font-size:13px;font-variant-numeric:tabular-nums;color:#205878}
+#calFit:empty{display:none}
+#calResult{font-size:14px;color:#43627a}#calResult strong{display:block;color:#116954;font-size:21px;font-variant-numeric:tabular-nums}
+#graphNote{font-size:13px;color:#415f78;margin:10px 0}
+#graphFlow{background:#f6f9fc;border:1px solid var(--border);border-radius:13px;padding:10px}
+#graphFlow>div{display:grid;grid-template-columns:1fr 1.6fr 1fr;align-items:center;gap:34px;padding:5px 12px;text-align:center;overflow-wrap:anywhere;font:13px/1.5 Consolas,monospace}
+#graphFlow b{font:600 13px system-ui;color:var(--muted)}
+#graphFlow strong{position:relative;border:1px solid #c3daee;border-radius:9px;padding:6px;background:#fff;color:#205780}
+#graphFlow strong:before,#graphFlow strong:after{content:'⟶';position:absolute;top:50%;transform:translateY(-50%);font:20px system-ui;color:#7897b0}
+#graphFlow strong:before{left:-29px}#graphFlow strong:after{right:-29px}
+[data-signal]{display:block;color:var(--muted);font-weight:400}[data-signal].fresh{color:#087259}
+#graphData details{margin-top:6px;padding-top:6px}#graphData pre{background:#f6f9fc;padding:10px;border-radius:8px}
+@media(max-width:1050px){.bar .brand span{display:none}.bar{height:auto;min-height:48px;flex-wrap:wrap}}
+@media(max-width:720px){
+  .calStage{grid-template-columns:1fr;gap:10px}.calStage svg{max-height:125px}
+  #graphFlow{padding:4px}#graphFlow>div{gap:14px;font-size:11px;padding:4px 0}
+  #graphFlow strong:before,#graphFlow strong:after{content:'›';font-size:15px}
+  #graphFlow strong:before{left:-11px}#graphFlow strong:after{right:-11px}
+  .bar nav{order:3;width:100%;gap:3px}.bar nav button{font-size:12px}
+  #calMeasure{grid-template-columns:1fr}
+}

@@ -1,9 +1,12 @@
 import base64
 import http.client
 import importlib.util
+import math
+import tempfile
 import threading
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('panel', Path(__file__).resolve().parents[1]/'tools/panel/server.py')
 panel = importlib.util.module_from_spec(spec)
@@ -25,6 +28,94 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(panel.config(track)['points'][1],[1,.25])
         for pts in ([[1,0],[2,0]], [[0,0],[0,0]], [[0,0],[float('nan'),1]]):
             with self.assertRaises(ValueError): panel.config({**track,'points':pts})
+
+    def test_calibration_needs_explicit_start_and_confirmed_stop(self):
+        c=panel.config(dict(self.c,task='calibration',step='right',batch=1,car='car3'))
+        self.assertFalse(c['vision'] or c['avoid'])
+        self.assertAlmostEqual(c['points'][-1][1],-1.2)
+        self.assertEqual(c['tuning'],{'cruise_speed':.1})
+        s=panel.Session(c)
+        self.assertEqual(s.cars,('car3',))
+        s.peers={'car3':None}
+        sent=[]
+        s.send=lambda k,m:sent.append((k,m))
+        s.event('car3',{'event':'ready'})
+        for confirm,trial in [(False,c['trial']),(True,'old')]:
+            with self.assertRaises(ValueError):s.start(confirm,0,trial)
+        self.assertEqual(sent,[])
+        s.start(True,0,c['trial'])
+        self.assertEqual(sent,[('car3',{'go':True})])
+        with patch.object(panel.calibration,'record') as record:
+            s.event('car3',{'event':'done'})
+            record.assert_not_called()
+            poses=[[0,0,0],[1,-1,-1.5]]
+            s.event('car3',dict(event='stopped',poses=poses))
+            record.assert_called_once_with(c,poses)
+            s=panel.Session(c)
+            s.stop()
+            s.event('car3',dict(event='stopped',poses=poses))
+            self.assertEqual(record.call_count,1)
+
+    def test_calibration_fits_xy_and_keeps_check_independent(self):
+        cal=panel.calibration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cal,'ROOT',Path(tmp)):
+            directory=cal.folder('car2','192.168.1.11',3)
+            for step,turn in [('line',0.),('left',1.5),('right',-1.5),('check',1.)]:
+                c=panel.config(dict(self.c,task='calibration',step=step,batch=3,car='car2'))
+                poses=[[0.,0.,0.]]
+                for i in range(100):
+                    x,y,h=poses[-1]
+                    mid=h+turn/200
+                    poses.append([x+.02*math.cos(mid),y+.02*math.sin(mid),h+turn/100])
+                cal.record(c,poses)
+                report=cal.report(directory,{})
+                row=report['rows'][step]
+                left,right=(2-.329*turn/2)*.99,(2+.329*turn/2)*1.01
+                yaw=(right-left)/.34
+                r=(left+right)/(400*math.sin(yaw/200))
+                xy=[r*math.sin(yaw),r*(1-math.cos(yaw))]
+                if step=='check':xy[0]+=.05
+                if step=='right':
+                    with self.assertRaises(ValueError):
+                        cal.report(directory,dict(step=step,id=row['id'],xy=[1,1]))
+                report=cal.report(directory,dict(step=step,id=row['id'],xy=xy))
+                if step in ('line','left'):self.assertFalse(report['result'])
+            result=report['result']
+            for actual,expected in zip(result['params'],[.99,1.01,.34]):
+                self.assertAlmostEqual(actual,expected)
+            self.assertAlmostEqual(result['errors']['check'],.05)
+            self.assertNotIn('duration_s',row)
+            checked=cal.report(directory,dict(step=step,id=row['id'],xy=xy,yaw_deg=math.degrees(yaw)+2))
+            self.assertEqual(checked['result']['params'],result['params'])
+            self.assertAlmostEqual(checked['result']['yaw_errors_deg']['check'],2.)
+            line=checked['rows']['line']
+            edit=dict(step='line',id=line['id'],xy=line['xy'])
+            joint=cal.report(directory,dict(edit,yaw_deg=0.))
+            self.assertNotEqual(joint['result']['params'],result['params'])
+            self.assertIn('line',joint['result']['yaw_errors_deg'])
+            distances=joint['result']['errors']
+            self.assertAlmostEqual(joint['result']['rms'],
+                                   math.sqrt(sum(distances[k]**2 for k in ('line','left','right'))/3))
+            cleared=cal.report(directory,dict(edit,yaw_deg=None))
+            self.assertEqual(cleared['result']['params'],result['params'])
+            for angle in (float('nan'), 185, True):
+                with self.assertRaises(ValueError):cal.report(directory,dict(edit,yaw_deg=angle))
+            self.assertEqual(cal.report(cal.folder('car2','192.168.1.11',4),{})['rows'],{})
+            cal.record(c,poses)
+            with self.assertRaises(ValueError):cal.report(directory,dict(step=step,id=row['id'],xy=xy))
+            self.assertNotIn('xy',cal.report(directory,{})['rows']['check'])
+
+    def test_calibration_duration_excludes_idle_and_unwraps_yaw(self):
+        cal=panel.calibration
+        with tempfile.TemporaryDirectory() as tmp, patch.object(cal,'ROOT',Path(tmp)):
+            c=panel.config(dict(self.c,task='calibration',step='left',batch=2,car='car1'))
+            poses=[[0,0,3.1,0],[0,0,3.1,1],[0,0,-3.1,1.1],
+                   [-.01,0,-3.1,1.2],[-.01,0,-3.1,3]]
+            cal.record(c,poses)
+            row=cal.report(cal.folder('car1',c['ips']['car1'],2),{})['rows']['left']
+            self.assertAlmostEqual(row['duration_s'],.2)
+            self.assertAlmostEqual(row['odom_yaw_deg'],math.degrees(2*math.pi-6.2))
+            self.assertNotIn('yaw_deg',row)
 
     def test_only_active_parameters_are_accepted(self):
         sim={**self.c, 'mode':'sim'}
@@ -96,7 +187,6 @@ class PanelTests(unittest.TestCase):
     def test_error_at_axle_and_missing_sample(self):
         s=panel.Session(panel.config(self.c));e=s.metrics
         e.plan([(0,0),(0,1),(0,2)],[10,11,12],[1,1,1])
-        import math
         for i in range(11):
             t=10+i/10
             # Leader faces +y; car2 stays 0.9 m behind with its positive leftward offset.
@@ -107,8 +197,7 @@ class PanelTests(unittest.TestCase):
         self.assertIsNone(e.rows[2][2]);self.assertEqual(e.rows[2][1],0.)
 
     def test_plugin_discovery_parameter_dispatch_and_parity(self):
-        import math,tempfile,json
-        from unittest.mock import patch
+        import json
         from k7_control import plugins
         from k7_control.core import stanley
         import k7_control.algorithms as packages

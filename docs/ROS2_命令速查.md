@@ -295,6 +295,8 @@ ros2 service call /task/set_manual std_srvs/srv/SetBool "{data: true}"
 
 ### 10.5 本地浏览器实验面板（WSL2 / Ubuntu）
 
+启动后可直接打开[实车标定](http://127.0.0.1:8768/#calibration)，见[四轮标定计划与测量表](K7_面板与算法接入.md#实车标定计划)。三辆车都可单独选择。切换「ROS 通信图」可查看控制链路及实时读数。
+
 按 10.1 构建本版工作区，然后在 **WSL 的 Bash 或 Ubuntu 终端**运行：
 
 ```bash

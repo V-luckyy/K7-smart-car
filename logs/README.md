@@ -1,5 +1,7 @@
 # 实验记录
 
+浏览器面板的[底盘标定](../docs/K7_面板与算法接入.md#实车标定计划)在本机 `logs/panel-calibration/<车辆>-<IP>/<组号>/` 按轮保存 JSON。文件名为收车时刻的 Unix 纳秒时间戳。`poses` 每行依次记录里程计 x、y（m）、航向（rad）和 ROS 时间戳（s）。旧记录缺少第四列，仍可辨识，时长显示未记录。`xy` 为人工测量的轴心中点位移（m），可选的 `yaw_deg` 为实测车头转角（°）。该表独立于下方 ROS 记录服务。
+
 记录器节点随车辆 launch 启动，但运行时数据默认关闭。配置入口为 `ROS2_src/K7_ros2/src/k7_bringup/config/robot.yaml`；`record:=true` 可令车辆启动后立即记录，否则通过 `/car1/experiment/record` 的 `std_srvs/srv/SetBool` 服务开始或停止记录。默认空闲时不写盘。
 
 每次启用建立 `时间-车辆命名空间-随机ID/`：

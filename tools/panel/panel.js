@@ -167,7 +167,7 @@ $('stop').onclick=()=>api('stop',{});
 function buttons(){
   const p=state.phase||'idle';locked=!['idle','error'].includes(p);
   $('effectSettings').disabled=$('parameterSettings').disabled=$('settings').disabled=locked||busy;$('connect').hidden=locked;$('connect').disabled=busy||!state.token;
-  $('start').hidden=!['ready','held'].includes(p);$('start').textContent=p==='held'?'发起新任务':'开始任务';all('[data-halt]').forEach(b=>b.disabled=!locked||!state.token||p==='stopping');$('start').disabled=busy;$('stop').hidden=!locked;$('stop').disabled=p==='stopping';
+  $('start').hidden=!!state.config?.step||!['ready','held'].includes(p);$('start').textContent=p==='held'?'发起新任务':'开始任务';all('[data-halt]').forEach(b=>b.disabled=!locked||!state.token||p==='stopping');$('start').disabled=busy;$('stop').hidden=!locked;$('stop').disabled=p==='stopping';
   $('phase').textContent=phases[p]||p;$('phase').classList.toggle('live',['ready','running'].includes(p));
 }
 function showFrame(){
@@ -214,7 +214,7 @@ async function poll(){
   try{
     const r=await fetch('/state',{cache:'no-store'});if(!r.ok)throw Error();state=await r.json();
     const activeConfig=state.config&&!['idle','error'].includes(state.phase)?JSON.stringify(state.config):'';
-    if(activeConfig&&restored!==activeConfig){
+    if(activeConfig&&restored!==activeConfig&&!state.config.step){
       const c=state.config;mode=c.mode;task=c.task;for(const k of ['shape','algorithm','layout'])$(k).value=c[k];
       for(const k of ['vision','avoid'])$(k).checked=c[k];Object.entries(c.ips||{}).forEach(([k,v])=>$('ip-'+k).value=v);
       for(const [r,a] of Object.entries(c.controllers||{}))pluginDraft[mode+':'+r+':'+a.id]={...a.params};
@@ -223,8 +223,12 @@ async function poll(){
       if(c.points)$('points').value=c.points.map(p=>p.join(',')).join('\n');
     }
     restored=activeConfig;buttons();controls();telemetry();draw();
+    if(typeof updateCalibration==='function')updateCalibration();
+    if(typeof renderSignals==='function')renderSignals();
     $('wifi').textContent=state.wifi?'Wi-Fi · '+state.wifi:'Wi-Fi · 未获取 SSID';$('lamp').classList.toggle('on',!!state.wifi);$('msg').textContent=error||state.note;
-  }catch{state.token=null;showFrame();$('phase').textContent='服务离线';$('msg').textContent='本地面板服务未响应';$('connect').disabled=$('start').disabled=true;$('frame').hidden=true;$('emptyFrame').hidden=false;lastFrame='';}
+  }catch{state.token=null;showFrame();$('phase').textContent='服务离线';$('calNote').textContent=$('msg').textContent='本地面板服务未响应';$('connect').disabled=$('start').disabled=$('calGo').disabled=$('calPrepare').disabled=true;$('frame').hidden=true;$('emptyFrame').hidden=false;lastFrame='';
+    if(typeof clearGraph==='function'){clearGraph();$('graphNote').textContent='服务离线';}
+  }
   finally{pending=false;}
 }
 controls();buttons();telemetry();new ResizeObserver(draw).observe($('plot'));

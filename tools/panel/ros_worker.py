@@ -21,6 +21,7 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from cv_bridge import CvBridge
 from diagnostic_msgs.msg import DiagnosticArray
+from geometry_msgs.msg import TwistStamped
 from k7_msgs.action import FollowLeader, FollowPath
 from k7_msgs.msg import ControlReference, FleetState, AcceptedTrajectory
 from k7_tasks.ref_path import INITIAL_FORMATION, target_slots, route_goal, schedule
@@ -75,6 +76,7 @@ class Bridge(Node):
         self.gate=None; self.frame_bridge=CvBridge()
         self.owned=False
         self.tmp=tmp; self.peer=peer
+        self.trial_poses=None
 
     def setup(self):
         c=self.c
@@ -86,7 +88,7 @@ class Bridge(Node):
         self.cfg=cfg
         cfg['panel_controllers']=c['controllers']
         for k in self.cars:
-            alg=c['controllers']['leader' if k=='car1' else 'follower']
+            alg=c['controllers']['follower' if self.fleet and k!='car1' else 'leader']
             if catalog().get(alg['id'],{}).get('version')!=alg['version']: raise ValueError(k+' 算法版本不匹配')
             implementation(alg['id'])
         if not self.sim:
@@ -111,7 +113,7 @@ class Bridge(Node):
                 task['column_start_gap']=INITIAL_FORMATION[self.peer][0]
             cfg['stereo_obstacles']['publish_depth']=c['avoid']
             self.offsets[self.peer]=[task[k] for k in ('fleet_x','fleet_y','fleet_yaw')] if self.fleet else [0,0,0]
-            leader=self.peer=='car1'
+            leader=not self.fleet or self.peer=='car1'
             args=['k7_bringup','robot.launch.py','namespace:='+self.peer,
                   'algorithm:='+alg['id'],'profile:='+('trajectory' if leader else 'formation'),
                   'test_mode:='+('none' if 'scan' in catalog()[alg['id']]['inputs'] else 'no_perception'),
@@ -151,13 +153,14 @@ class Bridge(Node):
             self.create_subscription(Odometry,prefix+'odom',lambda m,k=k:self.odom(k,m),qos_profile_sensor_data)
             for typ in ('task','control'):
                 self.create_subscription(DiagnosticArray,prefix+typ+'/status',lambda m,k=k,t=typ:self.diag(k,t,m),5)
-            self.create_subscription(Float32,prefix+'battery/voltage',lambda m,d=d:d.update(battery=round(m.data,2)) if math.isfinite(m.data) else None,5)
+            self.create_subscription(Float32,prefix+'battery/voltage',lambda m,d=d:d.update(battery=round(m.data,2),battery_at=time.monotonic()) if math.isfinite(m.data) else None,5)
+            self.create_subscription(TwistStamped,prefix+'cmd_vel',lambda m,d=d:d.update(cmd=[m.twist.linear.x,m.twist.angular.z],cmd_at=time.monotonic()),qos_profile_sensor_data)
             if self.fleet and not self.sim:
                 self.create_subscription(FleetState,prefix+('fleet/state' if k=='car1' else 'fleet/leader_state'),
                                          lambda m,k=k:self.link.update({k:time.monotonic()}),1)
             if c['vision']: self.watch_image(k,'rgb',prefix+'camera/image_raw')
             if c['avoid']: self.watch_image(k,'depth',prefix+'camera/depth/image_raw')
-            follow=k!='car1'
+            follow=self.fleet and k!='car1'
             if follow and not self.sim:
                 self.create_subscription(ControlReference,prefix+'control/reference',self.reference_received,1)
             self.goal_clients[k]=ActionClient(self,FollowLeader if follow else FollowPath,prefix+'task/'+('follow_leader' if follow else 'follow_path'))
@@ -192,6 +195,11 @@ class Bridge(Node):
         if not all(math.isfinite(v) for v in (p.x,p.y,t.linear.x,t.angular.z,yaw(m.pose.pose.orientation))) or abs(self.get_clock().now().nanoseconds*1e-9-stamp)>.5: return
         self.data[k].update(zip(('x','y'),self.xy(k,p.x,p.y)))
         self.data[k].update(stamp=stamp,yaw=yaw(m.pose.pose.orientation)+self.offsets[k][2],v=t.linear.x,w=t.angular.z); now=time.monotonic()
+        if self.trial_poses is not None:
+            if stamp-self.trial_stamp > .15:
+                raise RuntimeError('标定里程计采样中断，请重做本轮')
+            self.trial_poses.append([p.x,p.y,self.data[k]['yaw'],stamp])
+            self.trial_stamp=stamp
         if abs(t.linear.x)>=.02 or abs(t.angular.z)>=.02 or now-self.last_odom.get(k,0)>.4:
             self.rest[k]=now
         self.last_odom[k]=now
@@ -201,12 +209,13 @@ class Bridge(Node):
         stamp=m.header.stamp.sec+m.header.stamp.nanosec*1e-9
         if abs(self.get_clock().now().nanoseconds*1e-9-stamp)>2: return
         self.status_time[k,t]=stamp
+        self.data[k][t+'_at']=time.monotonic()
         status=m.status[0]; vals={v.key:v.value for v in status.values}
         if t=='task':
             self.data[k]['task']=vals.get('state','—')
             if self.started and not self.halted and self.data[k]['task']=='FAULT': raise RuntimeError(k+'：'+status.message)
         else:
-            self.data[k]['guard']=vals.get('mode',vals.get('state',status.message or status.name))
+            self.data[k]['guard']=vals.get('source',vals.get('mode',vals.get('state',status.message or status.name)))
             if vals.get('held')=='True': self.data[k]['guard']='HOLD'
 
     def watch_image(self,k,kind,topic):
@@ -234,7 +243,13 @@ class Bridge(Node):
         if self.gate:
             self.pending=self.gate.call_async(Trigger.Request()); return
         k=self.cars[0]
-        if k=='car1':
+        if not self.fleet or k=='car1':
+            if 'step' in self.c:
+                d=self.data[k]
+                if time.monotonic()-self.last_odom[k]>.15 or time.monotonic()-self.rest[k]<.35:
+                    raise RuntimeError('标定起点需要新鲜、静止的里程计')
+                self.trial_poses=[[d['x'],d['y'],d['yaw'],d['stamp']]]
+                self.trial_stamp=d['stamp']
             goal=self.path
             t=self.c['tuning']; limits=self.cfg['common']; guard=self.cfg['command_guard']
             limit=t.get('leader_limit',.3) if self.sim else (limits['wheel_limit'] if 'scan' in catalog()[self.c['controllers']['leader']['id']]['inputs'] else guard['test_speed_limit'])
@@ -249,6 +264,7 @@ class Bridge(Node):
         self.pending=self.goal_clients[k].send_goal_async(goal)
 
     def halt(self,generation):
+        self.trial_poses=None
         self.await_release=False;self.halted=True;self.started=self.done=self.await_ref=self.seen_ref=False
         self.pending=self.result=None; self.release_checks={}
         self.stop_generation=generation
@@ -290,6 +306,10 @@ class Bridge(Node):
             for line in self.log_reader.readlines():
                 if self.started and 'formation_mission-' in line and 'process has died' in line: raise RuntimeError('编队协调节点异常退出')
                 if self.started and 'formation_mission-' in line and 'process has finished cleanly' in line: self.done=True
+        if not self.ready and 'step' in self.c and (
+                self.data[self.peer]['task']!='IDLE' or self.data[self.peer]['guard']!='0' or
+                now-self.rest.get(self.peer,now)<.35):
+            return
         if not self.ready and (not self.gate or self.gate.service_is_ready()) and all(
             now-self.last_odom.get(k,0)<1 and self.stops[k].service_is_ready() and self.goal_clients[k].server_is_ready()
             and (self.sim or not self.fleet or now-self.link[k]<1) for k in self.cars):
@@ -299,7 +319,7 @@ class Bridge(Node):
             result=p.result(); self.pending=None
             if not (result.success if self.gate else result.accepted): raise RuntimeError('任务请求被拒绝')
             if not self.gate: self.result=result.get_result_async()
-            if self.peer in ('car2','car3'): self.await_ref=True
+            if self.fleet and self.peer in ('car2','car3'): self.await_ref=True
             else: emit('accepted')
         if self.await_ref and self.seen_ref:
             self.await_ref=False; emit('accepted')
@@ -309,7 +329,11 @@ class Bridge(Node):
             self.done=True
         if self.done: emit('done'); self.done=False; self.started=False
         for k,d in self.data.items():
-            if now-self.last_odom.get(k,0)<1: emit('sample',car=k,**d)
+            if now-self.last_odom.get(k,0)<1:
+                sample={key:value for key,value in d.items() if not key.endswith('_at')}
+                sample['ages']={key[:-3]:round(now-value,3) for key,value in d.items() if key.endswith('_at')}
+                sample['ages']['odom']=round(now-self.last_odom[k],3)
+                emit('sample',car=k,**sample)
 
     def cleanup(self):
         self.started=False; confirmed=not self.owned or self.sim
@@ -330,7 +354,7 @@ class Bridge(Node):
                 try: p.wait(timeout=4)
                 except subprocess.TimeoutExpired:
                     os.killpg(p.pid,signal.SIGKILL); p.wait()
-            if confirmed: emit('stopped')
+            if confirmed: emit('stopped',poses=self.trial_poses)
 
 
 def main():

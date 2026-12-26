@@ -1,5 +1,5 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>K7 · 车辆实验台</title><link rel="stylesheet" href="panel.css"></head><body>
-<header><div class="bar"><div class="brand"><b>K7</b><h1>实验工作台</h1><span>Fleet Studio</span></div><nav class="tabs" aria-label="工作视图"><button data-view="lab" aria-pressed="true">实验台</button><button data-view="inspect">ROS 巡检</button><button data-view="deploy">部署中心</button></nav><div class="network"><i id="lamp"></i><span id="wifi">正在读取 Wi-Fi</span><button class="brake" type="button" data-halt disabled>全队停车</button><span class="pill" id="phase">未连接</span></div></div></header>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>K7 · 车辆实验台</title><link rel="icon" href="data:,"><link rel="stylesheet" href="panel.css"></head><body>
+<header><div class="bar"><div class="brand"><b>K7</b><h1>实验工作台</h1><span>Fleet Studio</span></div><nav class="tabs" aria-label="工作视图"><button data-view="lab" aria-pressed="true">实验台</button><button data-view="cal" aria-pressed="false">实车标定</button><button data-view="inspect">ROS 通信图</button><button data-view="deploy">部署中心</button></nav><div class="network"><i id="lamp"></i><span id="wifi">正在读取 Wi-Fi</span><button class="brake" type="button" data-halt disabled>全队停车</button><span class="pill" id="phase">未连接</span></div></div></header>
 <main><div class="workspace" id="labView"><aside class="card"><div class="kicker">01 &nbsp; / &nbsp; SETUP</div><h2>任务配置</h2>
 <fieldset id="settings"><legend class="sr">连接前配置</legend>
 <div class="field"><label>实验环境</label><div class="seg" id="mode"><button type="button" data-v="sim" aria-pressed="true">仿真</button><button type="button" data-v="real" aria-pressed="false">实车</button></div></div>
@@ -24,8 +24,38 @@
 <section class="card tuning" aria-labelledby="tuningTitle"><div class="kicker">05 &nbsp; / &nbsp; PARAMETERS</div><h2 id="tuningTitle">实验参数</h2>
 <div class="tune-menus"><button type="button" class="param-launch" data-dialog="tuneDialog" aria-haspopup="dialog">轨迹、队形与控制参数</button>
 <button type="button" class="param-launch" id="effectsBox" data-dialog="effectsDialog" aria-haspopup="dialog">仿真延迟与扰动</button></div></section></div>
-<section class="card console" id="inspectView" hidden><div class="cap"><div><small>ROS / GRAPH</small><h2>ROS 巡检</h2></div><div><select id="inspectCar" aria-label="巡检车辆"><option>car1</option><option>car2</option><option>car3</option></select> <button class="secondary" id="refreshGraph">刷新</button></div></div>
-<p class="hint" id="scope"></p><p role="status" id="graphNote"></p><div id="graphData"></div></section>
+<section class="card console" id="calView" hidden>
+<div class="cap"><div><small>FIELD / CALIBRATION</small><h2>实车标定 · 差速底盘</h2></div>
+<fieldset class="calFields" id="calTarget"><label>车辆 <select id="calCar"><option>car1</option><option>car2</option><option>car3</option></select></label>
+<label>车端 IP <input id="calIp" type="text"></label><label>组号 <input id="calBatch" type="number" min="1" max="9999" value="1"></label></fieldset></div>
+<p class="hint">每车每组单独保存。换组号开始新一组，填回原组号可继续。每轮单独起步，划线和测量不限时。</p>
+<div id="calSteps" role="group" aria-label="标定计划"></div>
+<div class="calStage"><svg viewBox="0 0 260 170" role="img" aria-label="路线示意图，车头沿 X 正方向，左侧为 Y 正方向">
+<defs><pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse"><path d="M18 0H0V18" stroke="#dce7ef" fill="none"/></pattern></defs>
+<rect width="260" height="170" fill="url(#grid)"/><g id="calAxes"><path d="M28 -15V115 M18 0H235" stroke="#9aafc1" stroke-dasharray="4 3"/>
+<path id="calLine" fill="none" stroke="#146bc1" stroke-width="4" stroke-linecap="round"/><circle cx="28" cy="0" r="5" fill="#163b59"/><circle id="calEnd" r="6" fill="#168464"/></g>
+<text x="214" id="axisX">+X</text><text x="12" y="16">+Y</text></svg>
+<div><h3 id="calTitle"></h3>
+<ol><li>标出驱动轮轴心中点的地面投影和车头方向。车头向前为 +X，左侧为 +Y。</li>
+<li>连接后保持车辆静止。确认场地封闭空旷、现场急停就绪，再点击起步。无避障，巡航请求 0.10 m/s。</li>
+<li>确认停车并断开后，标出同一中点和车头方向再移车。沿起点坐标轴测量位移。</li></ol>
+<div class="calFields"><button id="calPrepare" class="primary">准备本轮</button><button id="calGo" class="primary" hidden>已划起点、场地就绪，确认起步</button><button id="calStop" class="secondary" hidden>停止并断开</button><span id="calLive"></span></div>
+<p id="calNote" role="status"></p></div></div>
+<div class="cap"><h3 id="measureTitle">本轮实测</h3><span class="hint" id="calTime"></span></div>
+<p class="hint" id="calAuto"></p>
+<form id="calForm"><fieldset id="calMeasure" aria-labelledby="measureTitle" disabled>
+<label>实测 ΔX (m)<input type="number" step="any" required placeholder="向前为正"></label>
+<label>实测 ΔY (m)<input type="number" step="any" required placeholder="左正、右负"></label>
+<label>实测 Δψ (°) · 选填<input type="number" min="-180" max="180" step="any" placeholder="左转为正、右转为负"></label>
+<button class="primary" id="calSave">保存本轮</button></fieldset></form>
+<p class="hint" id="measureHelp"></p>
+<p class="hint">Δψ 是停车时车头相对起步方向的转角。建议延长两条车头方向线测夹角，没量就留空。请勿照填计划值或里程计读数。</p>
+<p id="calFit"></p>
+<div class="cap"><h3>参数辨识</h3><button id="calExport" class="secondary">导出记录与结果</button></div>
+<div id="calResult" role="status"></div><p class="hint">以固件名义轮距 329 mm 换算。结果仅供核对，保留原车参数。全程无需视频。</p></section>
+<section class="card console" id="inspectView" hidden><div class="cap"><div><small>ROS 2 / GRAPH</small><h2>ROS 通信图</h2></div><div class="calFields"><select id="inspectCar" aria-label="巡检车辆"><option>car1</option><option>car2</option><option>car3</option></select><input type="search" id="graphFilter" placeholder="筛选节点或话题" aria-label="筛选节点或话题"><button class="secondary" id="refreshGraph">刷新</button></div></div>
+<p class="hint" id="scope"></p><p role="status" id="graphNote"></p>
+<div id="graphFlow"></div><div id="graphData"></div></section>
 <section class="card console" id="deployView" hidden><small>WORKSPACE / RELEASE</small><h2>部署中心</h2><p class="hint">从当前工作区打包源码。所选车辆全部编译通过，再启用同一版本。</p>
 <p id="sourcePath"></p><p class="hint" id="sourceHash"></p><div id="deployTargets"></div><p><button class="primary" id="deployRun">部署并编译</button></p><p id="deployPhase" role="status"></p><div id="deployLog"></div></section></main>
 <dialog id="tuneDialog" class="param-dialog" aria-labelledby="tuneTitle">
@@ -36,4 +66,4 @@
 <form method="dialog"><h2 id="effectsTitle">仿真延迟与扰动</h2><button class="brake" type="button" data-halt disabled>全队停车</button><button class="secondary" autofocus>完成</button></form>
 <div class="param-body"><fieldset id="effectSettings"><p class="hint">关闭的项目不注入扰动。通信设置作用于主车广播，动力学按车采样。</p><div id="effectGroups"></div></fieldset></div></dialog>
 <dialog id="confirm"><h2>开始实车实验？</h2><p>确认车辆摆位、实验区域和现场急停已就绪。</p><p id="summary"></p><form method="dialog"><button class="brake" type="button" data-halt disabled>全队停车</button><button value="cancel" class="secondary">取消</button><button value="yes" class="primary">确认起步</button></form></dialog>
-<script src="panel.js"></script><script src="operations.js"></script></body></html>
+<script src="panel.js"></script><script src="operations.js"></script><script src="calibration.js"></script></body></html>

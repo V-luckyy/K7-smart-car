@@ -3,7 +3,6 @@
 import argparse
 import base64
 from collections import deque
-import ipaddress
 import json
 import math
 import os
@@ -23,6 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 from maintenance import WORKSPACE, Deployment, targets, graph, pending_versions
+import calibration
 try:
     from k7_control.plugins import catalog, check_params
 except ImportError:
@@ -38,6 +38,12 @@ PARAMETERS = json.loads((HERE/'parameters.json').read_text())
 
 
 def config(data):
+    trial = data.get('task') == 'calibration'
+    if trial:
+        car, step, batch = data['car'], data['step'], data['batch']
+        data = dict(mode='real', task='track', layout='column', shape='custom',
+                    vision=False, avoid=False, algorithm='stanley', ips=data['ips'],
+                    points=calibration.route(step), tuning={'cruise_speed':.10})
     choices = dict(mode=('sim', 'real'), task=('formation', 'track'), layout=('column', 'triangle', 'ring'),
                    shape=('line', 'circle', 'figure8', 'spiral', 'custom'), algorithm=catalog())
     c = {k: data[k] for k in choices}
@@ -67,10 +73,11 @@ def config(data):
             raise ValueError('自定义路径：2–512 个不同的连续点，从 (0,0) 起步，单位米，坐标范围 ±100 m')
         c['points'] = pts
     if c['mode'] == 'real':
-        cars = CARS if c['task'] == 'formation' else CARS[:1]
-        c['ips'] = {k:str(ipaddress.IPv4Address(data['ips'][k])) for k in cars}
-        if len(set(c['ips'].values())) != len(cars):
-            raise ValueError('每辆车须使用不同的 IP')
+        cars = CARS if c['task'] == 'formation' else (car if trial else 'car1',)
+        c['ips'] = targets({k:data['ips'][k] for k in cars})
+        if trial:
+            calibration.folder(car, c['ips'][car], batch)
+            c.update(car=car,step=step,batch=batch,trial=secrets.token_hex(8))
     groups = {'motion','stanley'}
     if c['shape']=='circle': groups.add('circle')
     if c['task']=='formation': groups.add(c['layout'])
@@ -117,7 +124,8 @@ def wifi():
 class Session:
     def __init__(self, c):
         self.c, self.phase, self.note = c, 'connecting', '等待 ROS 节点和里程计'
-        self.cars = CARS if c['task']=='formation' else CARS[:1]
+        self.cars = CARS if c['task']=='formation' else (c.get('car','car1'),)
+        self.calibration_done = False
         self.peers, self.ready, self.accepted, self.stopped = {}, set(), set(), set()
         self.telemetry, self.images, self.ref = {}, {}, []
         self.trails = {k:deque(maxlen=3000) for k in self.cars}
@@ -214,7 +222,7 @@ class Session:
         if typ=='sample':
             k = m['car']
             self.telemetry[k] = dict(m, received=time.monotonic())
-            if self.phase in ('starting','running'):
+            if self.phase in ('starting','running') and 'step' not in self.c:
                 if self.c['mode']=='sim' or abs(m.get('stamp',0)-time.time())<.5:self.metrics.sample(k,m)
                 else:self.metrics.clock_gap(k)
             p = [m['x'],m['y']]
@@ -242,9 +250,16 @@ class Session:
         elif typ=='reference':
             self.ref = m['points']
         elif typ=='stopped':
+            if self.calibration_done and not self.failures:
+                if m.get('poses'):
+                    calibration.record(self.c, m['poses'])
+                else:
+                    self.failures.append('缺少本轮里程计，请重做')
             self.stopped.add(car)
         elif typ=='error':
-            if self.phase in ('starting','running','rearming','braking','held'):
+            if 'step' in self.c:
+                self.stop(m['text'])
+            elif self.phase in ('starting','running','rearming','braking','held'):
                 self.peer_lost(car,m['text'])
             else:self.stop(car+'：'+m['text'])
         elif not self.ending:
@@ -260,10 +275,13 @@ class Session:
                 if self.accepted==set(self.peers):
                     self.phase,self.note='running','任务已受理'
             if typ=='done' and self.phase in ('starting','running'):
-                self.stop('' if car in ('sim','car1') else f'{car} 提前结束跟随', complete=True)
+                self.calibration_done = 'step' in self.c
+                self.stop('' if car in ('sim',self.cars[0]) else f'{car} 提前结束跟随', complete=True)
 
-    def start(self, confirm, generation=None):
+    def start(self, confirm, generation=None, trial=None):
         with self.lock:
+            if 'step' in self.c and (trial!=self.c['trial'] or self.phase=='held'):
+                raise ValueError('请在实车标定页重新准备本轮')
             if generation is not None and generation!=self.generation:raise ValueError('停车状态已改变，请重新发起新任务')
             if self.phase not in ('ready','held'): raise ValueError('请先连接并等待车辆就绪')
             if self.c['mode']=='real' and confirm is not True: raise ValueError('请确认实车起步')
@@ -403,7 +421,8 @@ class Handler(BaseHTTPRequestHandler):
             d=self.server.deployment
             return self.reply(200,d.view() if d else dict(path=str(WORKSPACE),active=False,cars={},phase='待部署'))
         if path=='/parameters': return self.reply(200,PARAMETERS)
-        if path in ('/','/panel.css','/panel.js','/operations.js'):
+        if path=='/plan': return self.reply(200,calibration.PLAN)
+        if path in ('/','/panel.css','/panel.js','/operations.js','/calibration.js'):
             file={'/':'index.html'}.get(path,path[1:])
             return self.reply(200,(HERE/file).read_bytes(),{'html':'text/html; charset=utf-8','css':'text/css','js':'text/javascript'}[file.split('.')[-1]])
         s=self.server.session
@@ -437,17 +456,23 @@ class Handler(BaseHTTPRequestHandler):
                 s=self.server.session
                 active=s and s.phase not in ('idle','error')
                 dep=self.server.deployment
+                if self.path=='/calibration':
+                    car=data['car']
+                    ip=targets({car:data['ip']})[car]
+                    directory=calibration.folder(car,ip,data['batch'])
+                    return self.reply(200,calibration.report(directory,data))
                 if self.path=='/deploy':
                     if active or dep and dep.active:raise ValueError('请先结束实验或等待部署完成')
                     dep=Deployment(data['ips']);self.server.deployment=dep
                     threading.Thread(target=dep.run,daemon=True).start()
                 elif self.path=='/connect':
                     if dep and dep.active:raise ValueError('请等待部署结束')
-                    if data['mode']=='real' and pending_versions().intersection(data.get('ips',{}).values()):raise ValueError('板端版本待确认，请重新部署')
                     if s and s.phase not in ('idle','error'): raise ValueError('请先结束当前连接')
-                    s=Session(config(data)); self.server.session=s; s.connect()
+                    c=config(data)
+                    if c['mode']=='real' and pending_versions().intersection(c['ips'].values()):raise ValueError('板端版本待确认，请重新部署')
+                    s=Session(c); self.server.session=s; s.connect()
                 elif self.path=='/halt' and s:s.halt()
-                elif self.path=='/start' and s: s.start(data.get('confirm'),int(data['generation']))
+                elif self.path=='/start' and s: s.start(data.get('confirm'),int(data['generation']),data.get('trial'))
                 elif self.path=='/stop' and s: s.stop()
                 else: raise ValueError('没有活动连接')
             self.reply(200,{'ok':True})
